@@ -41,13 +41,27 @@ import {
   listPayments, addPayment, removePayment, undoReturn,
   listConsignments, getConsignment, createConsignment, settleConsignment, removeConsignment, listSellers,
   backupStatus, downloadBackup, restoreBackup,
+  billItems, billMine, billCreate, getAttendance, setAttendance, setChangeReason,
 } from "./api";
 
 
 
+// Asks "kyun?" before an edit or delete and hands the answer to the API so
+// the change history can show it. Returns false if they cancel or leave it
+// empty, and the caller then stops.
+function askReason(question) {
+  const r = window.prompt(`${question}\n(Wajah likhna zaroori hai — owner ki History mein dikhegi)`);
+  if (r === null) return false;
+  if (!r.trim()) { window.alert("Wajah likhe baghair save nahi ho sakta."); return false; }
+  setChangeReason(r.trim());
+  return true;
+}
+
 const genId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
-const todayISO = () => new Date().toISOString().slice(0, 10);
+// Local date, not UTC: in Pakistan (UTC+5) the UTC date is still "yesterday"
+// until 5 am, which stamped early-morning bills with the wrong day.
+const todayISO = () => new Date().toLocaleDateString("en-CA");
 
 const paymentStatusOf = (o) => {
   const paid = Number(o.amountPaid || 0);
@@ -72,6 +86,8 @@ const NAV = [
   { id: "employees", label: "Employees", icon: Users, ownerOnly: false },
   { id: "returns", label: "Returns", icon: Undo2, ownerOnly: false },
   { id: "dayclose", label: "Day close", icon: CalendarDays, ownerOnly: true, managerOk: true },
+  { id: "insights", label: "Insights", icon: TrendingUp, ownerOnly: true, managerOk: true },
+  { id: "attendance", label: "Attendance", icon: UserCheck, ownerOnly: true, managerOk: true },
   { id: "consignments", label: "Stock diya hua", icon: PackageCheck, ownerOnly: false },
   { id: "supplierReturns", label: "Wholesaler ko wapis", icon: Undo2, ownerOnly: true, managerOk: true },
   { id: "reports", label: "Reports", icon: BarChart3, ownerOnly: false },
@@ -92,10 +108,10 @@ const NAV = [
 // Sidebar sections — with 15 screens a flat list is hard to scan, so the
 // nav is grouped by what you're actually trying to do.
 const NAV_SECTIONS = [
-  { title: "Daily kaam", ids: ["dashboard", "pos", "inventory", "orders", "returns", "customers", "dayclose"] },
+  { title: "Daily kaam", ids: ["dashboard", "pos", "inventory", "orders", "returns", "customers", "dayclose", "insights"] },
   { title: "Stock aana / jana", ids: ["purchases", "suppliers", "consignments", "supplierReturns"] },
   { title: "Paisa", ids: ["profit", "monthly", "reports", "finance", "accounts", "expenses", "adspend"] },
-  { title: "Log & settings", ids: ["employees", "affiliates", "team", "settings", "history"] },
+  { title: "Log & settings", ids: ["employees", "attendance", "affiliates", "team", "settings", "history"] },
 ];
 
 
@@ -197,12 +213,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (user) loadAll(user.role);
+    if (user && user.role !== "biller") loadAll(user.role);
   }, [user, loadAll]);
 
   // COD charge defaults — read by everyone so POS/Orders can pre-fill them.
   useEffect(() => {
-    if (!user) return;
+    if (!user || user.role === "biller") return;
     getSettings().then(setSettings).catch(() => {});
   }, [user]);
 
@@ -242,6 +258,12 @@ export default function App() {
         // A row whose create never succeeded only exists on screen, so
         // there is nothing on the server to delete.
         if (isTempId(item.id)) return;
+        if (key === "inventory" || key === "orders") {
+          if (!askReason(`"${item.name || item.orderNo || "Record"}" delete kyun kar rahe hain?`)) {
+            setData((d) => ({ ...d, [key]: [...(d[key] || []), item] }));
+            return;
+          }
+        }
         api.remove(key, item.id).catch((err) => {
           notify(`Delete nahi hua: ${err.message}`);
           // Put it back rather than leaving the screen showing something
@@ -357,6 +379,19 @@ export default function App() {
     return <Login onLoggedIn={setUser} />;
   }
 
+  // Bill-only logins (staff / affiliate members) get just the bill screen.
+  if (user.role === "biller") {
+    return (
+      <>
+        <BillPortal user={user} onLogout={logout} onChangePassword={() => setChangingPw(true)} />
+        {changingPw && <ChangePasswordForm onClose={() => setChangingPw(false)} notify={notify} />}
+        {toast && (
+          <div onClick={() => setToast(null)} style={{ position: "fixed", bottom: 80, left: 14, right: 14, background: COLORS.surface2, border: `1px solid ${COLORS.border}`, color: COLORS.text, padding: "10px 16px", borderRadius: 10, fontSize: 13, zIndex: 60 }}>{toast}</div>
+        )}
+      </>
+    );
+  }
+
   if (!ready) {
     return (
       <div style={{ background: COLORS.bg, minHeight: 500, display: "flex", alignItems: "center", justifyContent: "center", color: COLORS.textDim, fontFamily: "Inter, sans-serif" }}>
@@ -366,7 +401,7 @@ export default function App() {
   }
 
   return (
-    <div style={{ background: COLORS.bg, minHeight: isMobile ? "100vh" : 640, display: "flex", fontFamily: "'Inter', sans-serif", color: COLORS.text, borderRadius: isMobile ? 0 : 10, overflow: "hidden", border: isMobile ? "none" : `1px solid ${COLORS.border}` }}>
+    <div style={{ background: COLORS.bg, height: "100dvh", display: "flex", fontFamily: "'Inter', sans-serif", color: COLORS.text, overflow: "hidden", paddingTop: "env(safe-area-inset-top)", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
         * { box-sizing: border-box; }
@@ -455,10 +490,10 @@ export default function App() {
         <Sidebar tab={tab} setTab={setTab} metrics={metrics} role={role} user={user} onLogout={logout} onSync={runSync} syncing={syncing} onChangePassword={() => setChangingPw(true)} />
       )}
 
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 }}>
         <TopBar tab={tab} role={role} isMobile={isMobile} onMenu={() => setNavOpen(true)} />
-        <div className="mn-scroll mn-pad" style={{ flex: 1, overflowY: "auto", padding: isMobile ? "16px 14px" : "24px 28px" }}>
-          {tab === "dashboard" && <Dashboard data={data} metrics={metrics} setTab={setTab} role={role} notify={notify} />}
+        <div className="mn-scroll mn-pad" style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: isMobile ? "16px 14px" : "24px 28px" }}>
+          {tab === "dashboard" && <Dashboard data={data} metrics={metrics} setTab={setTab} role={role} notify={notify} settings={settings} setSettings={setSettings} />}
           {tab === "pos" && <POS data={data} update={update} notify={notify} user={user} role={role} />}
           {tab === "inventory" && <Inventory items={data.inventory} update={(fn) => update("inventory", fn)} notify={notify} role={role} />}
           {tab === "orders" && <Orders orders={data.orders} inventory={data.inventory} accounts={data.accounts || []} update={(fn) => update("orders", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} user={user} settings={settings} reload={() => loadAll(role)} />}
@@ -467,6 +502,8 @@ export default function App() {
           {tab === "customers" && <Customers orders={data.orders} notify={notify} role={role} />}
           {tab === "employees" && <Employees employees={data.employees} accounts={data.accounts || []} update={(fn) => update("employees", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} />}
           {tab === "dayclose" && (role === "owner" || role === "manager") && <DayClose data={data} />}
+          {tab === "insights" && (role === "owner" || role === "manager") && <Insights data={data} settings={settings} setSettings={setSettings} role={role} notify={notify} />}
+          {tab === "attendance" && (role === "owner" || role === "manager") && <Attendance employees={data.employees || []} notify={notify} />}
           {tab === "reports" && <Reports data={data} role={role} />}
           {tab === "profit" && (role === "owner" || role === "manager") && <ProfitTracker notify={notify} />}
           {tab === "monthly" && (role === "owner" || role === "manager") && <MonthlySheet notify={notify} />}
@@ -482,6 +519,21 @@ export default function App() {
           {tab === "settings" && (role === "owner" || role === "manager") && <CostSettings settings={settings} onSaved={setSettings} notify={notify} />}
           {tab === "history" && role === "owner" && <AuditLogPanel notify={notify} />}
         </div>
+        {isMobile && (
+          // Thumb-reach navigation: the four screens used all day, plus
+          // the full menu. Sits below the scroll area, so it never covers
+          // content, and respects the iPhone home-bar inset.
+          <nav style={{ display: "flex", background: COLORS.surface, borderTop: `1px solid ${COLORS.border}`, paddingBottom: "env(safe-area-inset-bottom)" }}>
+            {[["dashboard", "Home", LayoutGrid], ["pos", "Bill", Receipt], ["orders", "Orders", Truck], ["inventory", "Stock", Boxes]].map(([id, label, Icon]) => (
+              <button key={id} onClick={() => { setTab(id); setNavOpen(false); }} style={{ flex: 1, background: "none", border: "none", padding: "9px 2px 8px", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, cursor: "pointer", color: tab === id ? COLORS.accent : COLORS.textFaint, fontFamily: "inherit", fontSize: 10.5, fontWeight: 600 }}>
+                <Icon size={19} />{label}
+              </button>
+            ))}
+            <button onClick={() => setNavOpen(true)} style={{ flex: 1, background: "none", border: "none", padding: "9px 2px 8px", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, cursor: "pointer", color: COLORS.textFaint, fontFamily: "inherit", fontSize: 10.5, fontWeight: 600 }}>
+              <Menu size={19} />Menu
+            </button>
+          </nav>
+        )}
       </div>
 
       {changingPw && <ChangePasswordForm onClose={() => setChangingPw(false)} notify={notify} />}
@@ -489,7 +541,7 @@ export default function App() {
       {toast && (
         <div
           onClick={() => setToast(null)} title="Band karein"
-          style={{ position: "absolute", bottom: 20, right: 20, maxWidth: 340, cursor: "pointer", background: COLORS.surface2, border: `1px solid ${COLORS.border}`, color: COLORS.text, padding: "10px 16px", borderRadius: 8, fontSize: 13, zIndex: 60 }}
+          style={{ position: "fixed", bottom: isMobile ? 76 : 20, right: 20, left: isMobile ? 14 : "auto", maxWidth: isMobile ? "none" : 340, cursor: "pointer", background: COLORS.surface2, border: `1px solid ${COLORS.border}`, color: COLORS.text, padding: "10px 16px", borderRadius: 8, fontSize: 13, zIndex: 60 }}
         >
           {toast}
         </div>
@@ -502,7 +554,7 @@ function Sidebar({ tab, setTab, metrics, role, user, onLogout, onSync, syncing, 
   const alerts = metrics.lowStock.length;
   const visibleNav = NAV.filter((n) => !n.ownerOnly || role === "owner" || (n.managerOk && role === "manager"));
   return (
-    <div style={{ width: 208, background: COLORS.surface, borderRight: `1px solid ${COLORS.border}`, padding: "20px 14px", display: "flex", flexDirection: "column" }}>
+    <div style={{ width: 208, background: COLORS.surface, borderRight: `1px solid ${COLORS.border}`, padding: "20px 14px", display: "flex", flexDirection: "column", overflowY: "auto", minHeight: 0, flexShrink: 0, paddingBottom: "calc(20px + env(safe-area-inset-bottom))" }}>
       <div style={{ padding: "0 8px", marginBottom: 16, display: "flex", alignItems: "center", gap: 10 }}>
         <LogoMark size={34} />
         <div>
@@ -652,7 +704,7 @@ function Badge({ text, tone }) {
 const orderStatusTone = { Pending: "accent", Shipped: "info", Delivered: "positive", Returned: "negative" };
 const paymentTone = { Paid: "positive", Partial: "accent", Pending: "negative" };
 
-function Dashboard({ data, metrics, setTab, role, notify }) {
+function Dashboard({ data, metrics, setTab, role, notify, settings = {}, setSettings = () => {} }) {
   const recentOrders = [...data.orders].slice(-5).reverse();
   const isOwner = role === "owner";
   const [sendingAlert, setSendingAlert] = useState(false);
@@ -702,6 +754,8 @@ function Dashboard({ data, metrics, setTab, role, notify }) {
         <StatCard label="Stock investment" value={fmt(metrics.stockInvestment)} sub={`${metrics.stockUnits} units at cost price`} />
         {isManagerOrAbove && <StatCard label="Stock value at sale price" value={fmt(metrics.stockSaleValue)} sub="If everything sells" />}
       </div>
+
+      <TargetBar orders={data.orders} settings={settings} role={role} notify={notify} onSaved={(n) => setSettings((s) => ({ ...s, monthly_target: n }))} />
 
       <div className="mn-grid-2" style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 16 }}>
         <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 9, padding: 18 }}>
@@ -1281,6 +1335,8 @@ function Inventory({ items, update, notify, role }) {
           key={editingId}
           title={`Edit — ${editingItem.name}`} fields={baseFields} initialValues={editingItem} onCancel={() => setEditingId(null)}
           onSave={(v) => {
+            // Every edit must say why — it lands in the owner's history.
+            if (!askReason("Is item mein badlav kyun kar rahe hain?")) return;
             update((list) => list.map((x) => x.id === editingId
               ? { ...x, ...v, quantity: Number(v.quantity), reorder: Number(v.reorder), cost: Number(v.cost || 0), price: Number(v.price) }
               : x
@@ -1407,6 +1463,7 @@ function Orders({ orders, inventory, accounts, update, updateAccounts, notify, r
   const [dueOnly, setDueOnly] = useState(false);
   const [sellerFilter, setSellerFilter] = useState("");
   const [sendingBulk, setSendingBulk] = useState(false);
+  const [confirmOnly, setConfirmOnly] = useState(false);
   const isOwner = role === "owner";
   const isManagerOrAbove = role === "owner" || role === "manager";
 
@@ -1431,12 +1488,13 @@ function Orders({ orders, inventory, accounts, update, updateAccounts, notify, r
   const withDue = orders.filter((o) => o.status !== "Returned" && Number(o.sell || 0) - Number(o.amountPaid || 0) > 0);
   const totalDue = withDue.reduce((t, o) => t + (Number(o.sell || 0) - Number(o.amountPaid || 0)), 0);
   const sellerNames = [...new Set(orders.map((o) => o.soldBy).filter(Boolean))].sort();
-  const shown = (dueOnly ? withDue : orders).filter((o) => !sellerFilter || o.soldBy === sellerFilter);
+  const shown = (confirmOnly ? unconfirmed : dueOnly ? withDue : orders).filter((o) => !sellerFilter || o.soldBy === sellerFilter);
 
   const fields = [
     { key: "orderNo", label: "Order No", default: "ORD-" + Math.floor(1000 + Math.random() * 9000), required: true },
     { key: "customer", label: "Customer name", required: true },
     { key: "phone", label: "Phone (WhatsApp)" },
+    { key: "customerEmail", label: "Email (zaroori nahi)" },
     { key: "city", label: "City" },
     { key: "product", label: "Product" },
     { key: "qty", label: "Qty", type: "number", default: 1 },
@@ -1559,10 +1617,15 @@ function Orders({ orders, inventory, accounts, update, updateAccounts, notify, r
           )}
           <button
             className={dueOnly ? "mn-btn" : "mn-btn-ghost"} style={{ fontSize: 12 }}
-            onClick={() => setDueOnly((v) => !v)}
+            onClick={() => { setDueOnly((v) => !v); setConfirmOnly(false); }}
           >
             <Wallet size={13} /> Udhaar {withDue.length > 0 ? `(${withDue.length})` : ""}
           </button>
+          {unconfirmed.length > 0 && (
+            <button className={confirmOnly ? "mn-btn" : "mn-btn-ghost"} style={{ fontSize: 12 }} onClick={() => { setConfirmOnly((v) => !v); setDueOnly(false); }}>
+              <Check size={13} /> Confirm baaqi ({unconfirmed.length})
+            </button>
+          )}
           {unconfirmed.length > 0 && (
             <button className="mn-btn-ghost" style={{ fontSize: 12 }} disabled={sendingBulk} onClick={sendAllConfirmations}>
               <MessageCircle size={13} /> {sendingBulk ? "Bhej raha hai..." : `WhatsApp ${unconfirmed.length} ko`}
@@ -1620,6 +1683,7 @@ function Orders({ orders, inventory, accounts, update, updateAccounts, notify, r
                   </td>
                   <td>
                     <ConfirmationCell order={o} notify={notify} onChanged={reload} />
+                    <WaButton phone={o.phone} text={orderWaText(o)} style={{ marginTop: 4 }} />
                   </td>
                   {/* Sold by = kis ke through. Badge marks an affiliate
                       sale so it stands out from an in-house one. */}
@@ -2039,7 +2103,8 @@ function Team({ notify, currentUserId }) {
     { key: "name", label: "Full name", required: true },
     { key: "email", label: "Email", type: "email", required: true },
     { key: "password", label: "Temporary password", required: true },
-    { key: "role", label: "Access level", type: "select", options: ["staff", "manager", "owner"], default: "staff" },
+    { key: "role", label: "Access level (biller = sirf bill portal)", type: "select", options: ["staff", "manager", "owner", "biller"], default: "staff" },
+    { key: "sellerType", label: "Sirf biller ke liye: Staff ya Affiliate?", type: "select", options: ["Staff", "Affiliate"], default: "Staff" },
   ];
 
   const addUser = (v) => {
@@ -2082,7 +2147,7 @@ function Team({ notify, currentUserId }) {
               <tr key={u.id}>
                 <td>{u.name}</td>
                 <td style={{ color: COLORS.textDim }}>{u.email}</td>
-                <td><Badge text={u.role === "owner" ? "Owner" : u.role === "manager" ? "Manager" : "Staff"} tone={u.role === "owner" ? "accent" : u.role === "manager" ? "info" : undefined} /></td>
+                <td><Badge text={u.role === "owner" ? "Owner" : u.role === "manager" ? "Manager" : u.role === "biller" ? `Bill portal · ${u.seller_type || "Staff"}` : "Staff"} tone={u.role === "owner" ? "accent" : u.role === "manager" ? "info" : u.role === "biller" ? "positive" : undefined} /></td>
                 <td style={{ color: COLORS.textFaint, fontSize: 12 }}>{String(u.created_at).slice(0, 10)}</td>
                 <td>{u.id !== currentUserId && <DeleteBtn onClick={() => remove(u)} />}</td>
               </tr>
@@ -2091,7 +2156,7 @@ function Team({ notify, currentUserId }) {
         </table></div>
       )}
       <div style={{ padding: "12px 18px", fontSize: 11.5, color: COLORS.textFaint, borderTop: `1px solid ${COLORS.borderSoft}` }}>
-        Staff logins see Inventory, Orders, POS, Employees, Customers, and Reports — salary, finance, accounts, expenses, affiliates, delete buttons, and Team stay hidden. Managers see everything staff sees plus cost, salary, profit, finance, expenses, and affiliates — but can't delete records or manage Accounts/Team. Owner logins see and can do everything.
+        Staff logins see Inventory, Orders, POS, Employees, Customers, and Reports — salary, finance, accounts, expenses, affiliates, delete buttons, and Team stay hidden. Managers see everything staff sees plus cost, salary, profit, finance, expenses, and affiliates — but can't delete records or manage Accounts/Team. Owner logins see and can do everything. "biller" logins (staff ya affiliate members) sirf Bill portal dekhte hain: stock se article chun kar bill banate hain — cost, profit aur baaqi app unhe nahi dikhta.
       </div>
     </Panel>
   );
@@ -2440,6 +2505,7 @@ function AuditLogPanel({ notify }) {
                       </td>
                       <td style={{ color: action ? action.color : COLORS.textDim, fontWeight: action ? 600 : 400 }}>
                         {action ? action.label : e.field}
+                        {e.reason && <div style={{ fontSize: 11, fontWeight: 400, fontStyle: "italic", color: COLORS.textFaint, marginTop: 2 }}>Wajah: {e.reason}</div>}
                       </td>
                       {action ? (
                         // Added / Deleted have no before-and-after; the summary of
@@ -2516,6 +2582,667 @@ function DayClose({ data }) {
           </table></div>
         )}
       </Panel>
+    </div>
+  );
+}
+
+// =====================================================================
+// WhatsApp helpers — a plain wa.me link opens the chat with the message
+// already typed, so no API, no cost, and it works from any phone.
+// =====================================================================
+const waNumber = (phone) => {
+  let d = String(phone || "").replace(/\D/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.startsWith("0")) d = "92" + d.slice(1);
+  else if (d.length === 10 && d.startsWith("3")) d = "92" + d;
+  return d;
+};
+const waLink = (phone, text) => `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(text)}`;
+const trackLink = (o) =>
+  `${window.location.origin}/?track=1&order=${encodeURIComponent(o.orderNo || "")}`;
+
+function orderWaText(o) {
+  const name = String(o.customer || "").split(" ")[0] || "";
+  const due = Math.max(0, Number(o.sell || 0) - Number(o.amountPaid || 0));
+  const head = `Assalam o Alaikum ${name},`;
+  const tail = "\n\n— Zaira's Collection";
+  if (o.status === "Returned") return `${head} aap ka order ${o.orderNo} wapis aa gaya hai. Koi masla ho to bata dein, hum madad ke liye hazir hain.${tail}`;
+  if (o.status === "Shipped") return `${head} aap ka order ${o.orderNo} (${o.product || ""}) dispatch ho gaya hai.${o.courier ? `\nCourier: ${o.courier}` : ""}${o.tracking ? `\nTracking: ${o.tracking}` : ""}\nStatus dekhein: ${trackLink(o)}${tail}`;
+  if (o.status === "Delivered") {
+    if (due > 0) return `${head} aap ke order ${o.orderNo} ka Rs ${Math.round(due).toLocaleString("en-PK")} baqi hai. Meherbani kar ke jaldi ada kar dein. Shukriya!${tail}`;
+    return `${head} aap ka order ${o.orderNo} deliver ho gaya. Shukriya! Pasand aaye to hamein zaroor batayein.${tail}`;
+  }
+  return `${head} aap ka order ${o.orderNo} (${o.product || ""}) Rs ${Math.round(Number(o.sell || 0)).toLocaleString("en-PK")} ka hai. Kya aap confirm karte hain? Apna address aur number bhi check kar lein.${tail}`;
+}
+
+function WaButton({ phone, text, label = "WhatsApp", style }) {
+  if (!phone) return null;
+  return (
+    <a
+      href={waLink(phone, text)} target="_blank" rel="noreferrer" className="mn-btn-ghost"
+      style={{ fontSize: 11, padding: "4px 8px", textDecoration: "none", ...style }}
+    >
+      <MessageCircle size={12} /> {label}
+    </a>
+  );
+}
+
+// =====================================================================
+// Monthly target — a bar on the Dashboard and in Insights. The owner sets
+// the number; it fills as this month's sales (returns left out) come in.
+// =====================================================================
+function TargetBar({ orders, settings, role, notify, onSaved }) {
+  const month = todayISO().slice(0, 7);
+  const target = Number(settings.monthly_target || 0);
+  const sold = orders
+    .filter((o) => String(o.date).slice(0, 7) === month && o.status !== "Returned")
+    .reduce((t, o) => t + Number(o.sell || 0), 0);
+  const pct = target > 0 ? Math.min(100, Math.round((sold / target) * 100)) : 0;
+  const dayOfMonth = new Date().getDate();
+  const daysInMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+  const pace = dayOfMonth > 0 ? Math.round((sold / dayOfMonth) * daysInMonth) : 0;
+
+  const editTarget = async () => {
+    const v = window.prompt("Is mahine ka sale target (Rs):", target || "");
+    if (v === null) return;
+    const n = Number(String(v).replace(/[^0-9.]/g, ""));
+    if (!Number.isFinite(n) || n < 0) return notify("Sahi number likhein");
+    try {
+      await saveSettings({ monthly_target: n });
+      onSaved && onSaved(n);
+      notify("Target save ho gaya");
+    } catch (err) { notify(`Target save nahi hua: ${err.message}`); }
+  };
+
+  return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "14px 16px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <div style={{ fontSize: 12.5, color: COLORS.textDim }}>Is mahine ka target</div>
+        {role === "owner" && <button className="mn-btn-ghost" style={{ fontSize: 11, padding: "3px 9px" }} onClick={editTarget}><Pencil size={11} /> {target > 0 ? "Badlein" : "Set karein"}</button>}
+      </div>
+      {target > 0 ? (
+        <>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
+            <span className="mn-num" style={{ fontSize: 20, fontWeight: 600 }}>{fmt(sold)}</span>
+            <span style={{ fontSize: 12, color: COLORS.textFaint }}>/ {fmt(target)} · {pct}%</span>
+          </div>
+          <div style={{ height: 9, background: COLORS.surface2, borderRadius: 99, overflow: "hidden" }}>
+            <div style={{ width: `${pct}%`, height: "100%", background: pct >= 100 ? COLORS.positive : COLORS.accent, borderRadius: 99, transition: "width .4s ease" }} />
+          </div>
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 8 }}>
+            {pct >= 100 ? "Target poora! Mubarak ho." : `Is raftar se mahine ke end tak ~${fmt(pace)}${pace >= target ? " — target ho jayega" : " — target se kam rahega"}.`}
+          </div>
+        </>
+      ) : (
+        <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>{role === "owner" ? "Target set karein — progress yahan dikhega." : "Owner ne abhi target set nahi kiya."}</div>
+      )}
+    </div>
+  );
+}
+
+// =====================================================================
+// Bill portal — the whole app for bill-only logins (staff / affiliate
+// members). Pick articles from inventory, type the customer's name and
+// number (email optional), save. The server does the stock check and
+// deduction, so a bill can't half-save and nobody here sees cost.
+// =====================================================================
+function BillPortal({ user, onLogout, onChangePassword }) {
+  const [stock, setStock] = useState(null);
+  const [cart, setCart] = useState({});          // id -> qty
+  const [search, setSearch] = useState("");
+  const [customer, setCustomer] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [delivery, setDelivery] = useState("instore");
+  const [city, setCity] = useState("");
+  const [mode, setMode] = useState("Paid");
+  const [partial, setPartial] = useState("");
+  const [method, setMethod] = useState("Cash");
+  const [saving, setSaving] = useState(false);
+  const [receipt, setReceipt] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [view, setView] = useState("new");      // new | mine
+  const [mine, setMine] = useState(null);
+
+  const loadStock = () => billItems().then(setStock).catch((e) => setMsg(`Stock load nahi hua: ${e.message}`));
+  useEffect(() => { loadStock(); }, []);
+  useEffect(() => { if (view === "mine") billMine().then(setMine).catch((e) => setMsg(e.message)); }, [view, receipt]);
+  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(""), 5000); };
+
+  const byId = useMemo(() => Object.fromEntries((stock || []).map((i) => [i.id, i])), [stock]);
+  const lines = Object.entries(cart).filter(([, q]) => q > 0).map(([id, qty]) => ({ ...byId[id], qty })).filter((l) => l.id);
+  const total = lines.reduce((s, l) => s + l.price * l.qty, 0);
+  const units = lines.reduce((s, l) => s + l.qty, 0);
+
+  const setQty = (item, qty) => {
+    const q = Math.max(0, Math.min(qty, item.quantity));
+    if (qty > item.quantity) flash(`${item.name}: sirf ${item.quantity} baqi hain`);
+    setCart((c) => ({ ...c, [item.id]: q }));
+  };
+
+  const visible = (stock || [])
+    .filter((i) => i.quantity > 0 || cart[i.id] > 0)
+    .filter((i) => `${i.name} ${i.sku || ""} ${i.category || ""} ${i.parentName || ""} ${i.size || ""} ${i.color || ""}`.toLowerCase().includes(search.toLowerCase()));
+
+  const submit = async () => {
+    if (lines.length === 0) return flash("Pehle kam az kam ek article chunein");
+    if (!customer.trim()) return flash("Customer ka naam likhna zaroori hai");
+    if (phone.replace(/\D/g, "").length < 10) return flash("Customer ka sahi phone number likhna zaroori hai");
+    if (mode === "Partial" && !(Number(partial) > 0)) return flash("Kitne paise mile, wo likhein");
+    setSaving(true);
+    try {
+      const res = await billCreate({
+        customer: customer.trim(), phone: phone.trim(), email: email.trim(), city: city.trim(),
+        delivery, mode, amountPaid: Number(partial) || 0, method,
+        items: lines.map((l) => ({ id: l.id, qty: l.qty })),
+      });
+      const o = res.order;
+      setReceipt({
+        orderNo: o.order_no, date: o.date, customer: o.customer, phone: o.phone,
+        items: res.items, subtotal: res.subtotal, discount: res.discount, sell: res.total,
+        amountPaid: Number(o.amount_paid || 0), method: o.method, billedBy: o.billed_by, soldBy: o.sold_by,
+      });
+      setCart({}); setCustomer(""); setPhone(""); setEmail(""); setCity(""); setPartial(""); setMode("Paid"); setDelivery("instore");
+      loadStock();
+    } catch (err) {
+      flash(err.message);
+    } finally { setSaving(false); }
+  };
+
+  const field = { display: "flex", flexDirection: "column", gap: 4 };
+  const lab = { fontSize: 11.5, color: COLORS.textFaint };
+  const seg = (active) => ({
+    flex: 1, padding: "10px 6px", borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+    border: `1px solid ${active ? COLORS.accent : COLORS.border}`,
+    background: active ? COLORS.accentDim : "transparent", color: active ? COLORS.accent : COLORS.textDim,
+  });
+  const card = { background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 14 };
+
+  return (
+    <div style={{ background: COLORS.bg, height: "100dvh", display: "flex", flexDirection: "column", fontFamily: "'Inter', sans-serif", color: COLORS.text, paddingTop: "env(safe-area-inset-top)" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
+        * { box-sizing: border-box; }
+        .mn-input { background: ${COLORS.surface2}; border: 1px solid ${COLORS.border}; color: ${COLORS.text}; padding: 11px 12px; border-radius: 10px; font-size: 16px; font-family: inherit; width: 100%; }
+        .mn-input:focus { outline: none; border-color: ${COLORS.accent}; box-shadow: 0 0 0 3px ${COLORS.accentDim}; }
+        .mn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: ${COLORS.accent}; color: #241804; border: none; padding: 12px 16px; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit; }
+        .mn-btn:disabled { opacity: .6; }
+        .mn-btn-ghost { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: ${COLORS.textDim}; border: 1px solid ${COLORS.border}; padding: 9px 13px; border-radius: 10px; font-size: 13px; cursor: pointer; font-family: inherit; }
+        .mn-num { font-variant-numeric: tabular-nums; }
+        @media print { body * { visibility: hidden; } .mn-receipt, .mn-receipt * { visibility: visible; } .mn-receipt { position: absolute; left: 0; top: 0; width: 100%; } .mn-receipt, .mn-receipt * { color: #000 !important; } .mn-receipt > div { background: #fff !important; border: none !important; } .mn-noprint { display: none !important; } }
+      `}</style>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", background: COLORS.surface, borderBottom: `1px solid ${COLORS.border}` }}>
+        <LogoMark size={30} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 15, lineHeight: 1.2 }}>Bill portal</div>
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {user.name} · {user.sellerType === "Affiliate" ? "Affiliate" : "Staff"}
+          </div>
+        </div>
+        <ThemeToggle style={{ width: "auto", padding: "7px 10px" }} />
+        <button className="mn-btn-ghost" onClick={onChangePassword} title="Password badlein" style={{ padding: "7px 10px" }}>Password</button>
+        <button className="mn-btn-ghost" onClick={onLogout} title="Log out" style={{ padding: "7px 10px" }}><LogOut size={14} /></button>
+      </div>
+
+      <div style={{ display: "flex", gap: 8, padding: "10px 14px 0" }}>
+        <button style={seg(view === "new")} onClick={() => { setView("new"); setReceipt(null); }}>Naya bill</button>
+        <button style={seg(view === "mine")} onClick={() => setView("mine")}>Mere bills</button>
+      </div>
+
+      {msg && (
+        <div onClick={() => setMsg("")} style={{ margin: "10px 14px 0", padding: "10px 12px", borderRadius: 10, fontSize: 13, background: /nahi|zaroori|sirf|theek|fail|error/i.test(msg) ? COLORS.negativeDim : COLORS.positiveDim, color: /nahi|zaroori|sirf|theek|fail|error/i.test(msg) ? COLORS.negative : COLORS.positive }}>
+          {msg}
+        </div>
+      )}
+
+      <div style={{ flex: 1, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "12px 14px 16px" }}>
+        {view === "mine" ? (
+          mine === null ? <div style={{ color: COLORS.textFaint, padding: 20 }}>Loading...</div> :
+          mine.length === 0 ? <div style={{ color: COLORS.textFaint, padding: 20, textAlign: "center" }}>Abhi tak aap ka koi bill nahi.</div> : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {mine.map((o) => (
+                <div key={o.id} style={card}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                    <b>{o.order_no}</b><span className="mn-num">{fmt(o.sell)}</span>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: COLORS.textDim, marginTop: 4 }}>{o.customer}{o.phone ? ` · ${o.phone}` : ""}</div>
+                  <div style={{ fontSize: 12, color: COLORS.textFaint, marginTop: 2 }}>{o.product}</div>
+                  <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 4 }}>{billDate(o.date)} · mila {fmt(o.amount_paid)}{Number(o.sell) > Number(o.amount_paid) ? ` · baqi ${fmt(Number(o.sell) - Number(o.amount_paid))}` : ""}</div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : receipt ? (
+          <div>
+            <ReceiptView receipt={receipt} inventory={stock || []} onNew={() => setReceipt(null)} />
+            <div className="mn-noprint" style={{ display: "flex", justifyContent: "center", marginTop: 10 }}>
+              <WaButton
+                phone={receipt.phone} label="Bill WhatsApp par bhejein"
+                text={`Assalam o Alaikum ${String(receipt.customer).split(" ")[0]}, aap ka bill ${receipt.orderNo}\n${receipt.items.map((i) => `${i.name} x${i.qty}`).join(", ")}\nTotal: Rs ${Math.round(receipt.sell).toLocaleString("en-PK")}\nShukriya! — Zaira's Collection`}
+              />
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={card}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 10 }}>1. Article chunein</div>
+              <input className="mn-input" placeholder="Naam / SKU se dhoondein" value={search} onChange={(e) => setSearch(e.target.value)} style={{ marginBottom: 10 }} />
+              {!stock ? <div style={{ color: COLORS.textFaint, padding: 12 }}>Stock load ho raha hai...</div> :
+               visible.length === 0 ? <div style={{ color: COLORS.textFaint, padding: 12, textAlign: "center" }}>Koi article nahi mila.</div> : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 360, overflowY: "auto" }}>
+                  {visible.map((i) => {
+                    const q = cart[i.id] || 0;
+                    return (
+                      <div key={i.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: 8, borderRadius: 10, border: `1px solid ${q > 0 ? COLORS.accent : COLORS.borderSoft}`, background: q > 0 ? COLORS.accentDim : "transparent" }}>
+                        <Thumb url={i.imageUrl} size={52} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 13.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i.name}</div>
+                          <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>{[i.size, i.color].filter(Boolean).join(" · ") || i.category || ""}{i.sku ? ` · ${i.sku}` : ""}</div>
+                          <div style={{ fontSize: 12.5 }}><span className="mn-num" style={{ fontWeight: 600 }}>{fmt(i.price)}</span> <span style={{ color: i.quantity <= 2 ? COLORS.negative : COLORS.textFaint, fontSize: 11.5 }}>· {i.quantity} baqi</span></div>
+                        </div>
+                        {q === 0 ? (
+                          <button className="mn-btn" style={{ padding: "9px 14px", fontSize: 14 }} onClick={() => setQty(i, 1)}><Plus size={15} /></button>
+                        ) : (
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <button className="mn-btn-ghost" style={{ padding: 8 }} onClick={() => setQty(i, q - 1)}><Minus size={15} /></button>
+                            <b className="mn-num" style={{ minWidth: 18, textAlign: "center" }}>{q}</b>
+                            <button className="mn-btn-ghost" style={{ padding: 8 }} onClick={() => setQty(i, q + 1)}><Plus size={15} /></button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div style={card}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 10 }}>2. Customer ki details</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <label style={field}><span style={lab}>Customer ka naam *</span>
+                  <input className="mn-input" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Zaroori" autoComplete="off" /></label>
+                <label style={field}><span style={lab}>Phone number * (WhatsApp)</span>
+                  <input className="mn-input" type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="03XX XXXXXXX — zaroori" autoComplete="off" /></label>
+                <label style={field}><span style={lab}>Email (zaroori nahi)</span>
+                  <input className="mn-input" type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Optional" autoComplete="off" /></label>
+              </div>
+            </div>
+
+            <div style={card}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 10 }}>3. Payment aur delivery</div>
+              <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+                <button style={seg(mode === "Paid")} onClick={() => setMode("Paid")}>Poora mila</button>
+                <button style={seg(mode === "Partial")} onClick={() => setMode("Partial")}>Kuch mila</button>
+                <button style={seg(mode === "Pending")} onClick={() => setMode("Pending")}>Udhar</button>
+              </div>
+              {mode === "Partial" && <input className="mn-input" type="number" inputMode="numeric" placeholder="Kitne paise mile (Rs)" value={partial} onChange={(e) => setPartial(e.target.value)} style={{ marginBottom: 10 }} />}
+              <select className="mn-input" value={method} onChange={(e) => setMethod(e.target.value)} style={{ marginBottom: 10 }}>
+                {["Cash", "JazzCash", "EasyPaisa", "Bank Transfer", "COD"].map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button style={seg(delivery === "instore")} onClick={() => setDelivery("instore")}>Abhi hath mein</button>
+                <button style={seg(delivery === "ship")} onClick={() => setDelivery("ship")}>Parcel bhejna hai</button>
+              </div>
+              {delivery === "ship" && <input className="mn-input" placeholder="Shehar" value={city} onChange={(e) => setCity(e.target.value)} style={{ marginTop: 10 }} />}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {view === "new" && !receipt && (
+        <div style={{ padding: "10px 14px", paddingBottom: "calc(10px + env(safe-area-inset-bottom))", background: COLORS.surface, borderTop: `1px solid ${COLORS.border}`, display: "flex", alignItems: "center", gap: 12 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>{units} item{units === 1 ? "" : "s"}</div>
+            <div className="mn-num" style={{ fontSize: 19, fontWeight: 700 }}>{fmt(total)}</div>
+          </div>
+          <button className="mn-btn" disabled={saving || lines.length === 0} onClick={submit}>{saving ? "Save ho raha hai..." : "Bill banayein"}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// =====================================================================
+// Attendance — tap a day to cycle Present / Absent / Leave / Half day.
+// Salary deduction = salary / 30 per absent day (half for half day), and
+// advances come off the same month's pay.
+// =====================================================================
+const ATT_CYCLE = ["", "P", "A", "L", "H"];
+const ATT_STYLE = {
+  P: { bg: "var(--mn-positiveDim)", fg: "var(--mn-positive)", label: "P" },
+  A: { bg: "var(--mn-negativeDim)", fg: "var(--mn-negative)", label: "A" },
+  L: { bg: "var(--mn-infoDim)", fg: "var(--mn-info)", label: "L" },
+  H: { bg: "var(--mn-accentDim)", fg: "var(--mn-accent)", label: "½" },
+};
+
+function Attendance({ employees, notify }) {
+  const [month, setMonth] = useState(todayISO().slice(0, 7));
+  const [rows, setRows] = useState(null);
+  const load = () => { setRows(null); getAttendance(month).then((r) => setRows(r.rows)).catch((e) => { setRows([]); notify(`Attendance load nahi hui: ${e.message}`); }); };
+  useEffect(load, [month]);
+
+  const [y, m] = month.split("-").map(Number);
+  const days = new Date(y, m, 0).getDate();
+  const key = (eid, d) => `${eid}|${month}-${String(d).padStart(2, "0")}`;
+  const map = useMemo(() => {
+    const out = {};
+    (rows || []).forEach((r) => { out[`${r.employee_id}|${r.day}`] = r; });
+    return out;
+  }, [rows]);
+
+  const setCell = async (emp, d, status, advance) => {
+    const day = `${month}-${String(d).padStart(2, "0")}`;
+    const prev = map[key(emp.id, d)];
+    // Show the change at once; put it back if the server says no.
+    setRows((list) => {
+      const rest = (list || []).filter((r) => !(r.employee_id === emp.id && r.day === day));
+      return status ? [...rest, { employee_id: emp.id, day, status, advance: advance ?? prev?.advance ?? 0 }] : rest;
+    });
+    try {
+      await setAttendance({ employeeId: emp.id, day, status, advance: advance ?? prev?.advance ?? 0 });
+    } catch (err) { notify(`Save nahi hua: ${err.message}`); load(); }
+  };
+  const cycle = (emp, d) => {
+    const cur = (map[key(emp.id, d)] || {}).status || "";
+    const next = ATT_CYCLE[(ATT_CYCLE.indexOf(cur) + 1) % ATT_CYCLE.length];
+    setCell(emp, d, next);
+  };
+  const addAdvance = (emp) => {
+    const v = window.prompt(`${emp.name} ko advance kitna diya (Rs)?`);
+    if (v === null) return;
+    const n = Number(String(v).replace(/[^0-9.]/g, ""));
+    if (!(n > 0)) return notify("Sahi amount likhein");
+    const today = todayISO();
+    const d = today.slice(0, 7) === month ? Number(today.slice(8, 10)) : 1;
+    const prev = map[key(emp.id, d)];
+    setCell(emp, d, prev ? prev.status : "P", Number(prev?.advance || 0) + n);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 13, color: COLORS.textDim }}>Din par tap karein: P (hazir) → A (ghair hazir) → L (chhutti) → ½ (aadha din)</div>
+        <input type="month" className="mn-input" style={{ width: 170 }} value={month} onChange={(e) => setMonth(e.target.value || todayISO().slice(0, 7))} />
+      </div>
+      <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, overflow: "hidden" }}>
+        {employees.length === 0 ? <EmptyRow text="Pehle Employees mein staff add karein." /> : rows === null ? <EmptyRow text="Loading..." /> : (
+          <div className="mn-tablewrap">
+            <table className="mn-table" style={{ minWidth: 0 }}>
+              <thead>
+                <tr>
+                  <th style={{ position: "sticky", left: 0, background: COLORS.surface }}>Staff</th>
+                  {Array.from({ length: days }, (_, i) => <th key={i} style={{ padding: "0 2px 10px", textAlign: "center" }}>{i + 1}</th>)}
+                  <th>Hazir</th><th>Ghair</th><th>Advance</th><th>Katauti</th><th>Net salary</th>
+                </tr>
+              </thead>
+              <tbody>
+                {employees.map((emp) => {
+                  let P = 0, A = 0, L = 0, H = 0, adv = 0;
+                  for (let d = 1; d <= days; d++) {
+                    const r = map[key(emp.id, d)];
+                    if (!r) continue;
+                    if (r.status === "P") P++; else if (r.status === "A") A++; else if (r.status === "L") L++; else if (r.status === "H") H++;
+                    adv += Number(r.advance || 0);
+                  }
+                  const salary = Number(emp.salary || 0);
+                  const deduct = Math.round((salary / 30) * (A + H * 0.5));
+                  return (
+                    <tr key={emp.id}>
+                      <td style={{ position: "sticky", left: 0, background: COLORS.surface, whiteSpace: "nowrap", fontWeight: 600 }}>{emp.name}</td>
+                      {Array.from({ length: days }, (_, i) => {
+                        const st = (map[key(emp.id, i + 1)] || {}).status;
+                        const sty = st ? ATT_STYLE[st] : null;
+                        return (
+                          <td key={i} style={{ padding: 2, textAlign: "center" }}>
+                            <button
+                              onClick={() => cycle(emp, i + 1)}
+                              style={{ width: 28, height: 30, borderRadius: 7, border: `1px solid ${sty ? "transparent" : COLORS.borderSoft}`, background: sty ? sty.bg : "transparent", color: sty ? sty.fg : COLORS.textFaint, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}
+                            >{sty ? sty.label : "·"}</button>
+                          </td>
+                        );
+                      })}
+                      <td className="mn-num">{P}</td>
+                      <td className="mn-num" style={{ color: A ? COLORS.negative : undefined }}>{A + H * 0.5}</td>
+                      <td className="mn-num">
+                        {fmt(adv)} <button className="mn-btn-ghost" style={{ fontSize: 10.5, padding: "2px 7px" }} onClick={() => addAdvance(emp)}>+</button>
+                      </td>
+                      <td className="mn-num" style={{ color: deduct ? COLORS.negative : undefined }}>{fmt(deduct)}</td>
+                      <td className="mn-num" style={{ fontWeight: 600 }}>{fmt(Math.max(0, salary - deduct - adv))}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>Salary ka hisaab: tankhwah ÷ 30 × ghair hazir din. Net salary = tankhwah − katauti − advance. Chhutti (L) par katauti nahi lagti.</div>
+    </div>
+  );
+}
+
+// =====================================================================
+// Insights — slow stock, days-of-stock-left, udhaar aging, real profit
+// per item, repeat customers, and the Excel export.
+// =====================================================================
+function Insights({ data, settings, setSettings, role, notify }) {
+  const isManagerOrAbove = role === "owner" || role === "manager";
+  const orders = data.orders || [];
+  const inventory = data.inventory || [];
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const daysAgo = (d) => Math.floor((today - new Date(`${String(d).slice(0, 10)}T00:00:00`)) / 86400000);
+
+  // Per-item sales history from each bill's line items.
+  const sales = useMemo(() => {
+    const m = {};
+    orders.forEach((o) => {
+      if (o.status === "Returned" || !Array.isArray(o.items)) return;
+      const age = daysAgo(o.date);
+      o.items.forEach((it) => {
+        const e = (m[it.id] = m[it.id] || { last: 9999, d30: 0 });
+        e.last = Math.min(e.last, age);
+        if (age <= 30) e.d30 += Number(it.qty || 0);
+      });
+    });
+    return m;
+  }, [orders]);
+
+  const slow = useMemo(() =>
+    inventory
+      .filter((i) => Number(i.quantity) > 0)
+      .map((i) => {
+        const s = sales[i.id];
+        const made = i.createdAt || i.created_at;
+        const since = s ? s.last : (made ? daysAgo(made) : 9999);
+        return { ...i, since, never: !s, stuck: Number(i.cost || 0) * Number(i.quantity) };
+      })
+      .filter((i) => i.since >= 30)
+      .sort((a, b) => b.stuck - a.stuck)
+      .slice(0, 15),
+  [inventory, sales]);
+
+  const runningOut = useMemo(() =>
+    inventory
+      .map((i) => {
+        const v = (sales[i.id]?.d30 || 0) / 30;
+        return { ...i, velocity: v, daysLeft: v > 0 ? Number(i.quantity) / v : Infinity };
+      })
+      .filter((i) => Number(i.quantity) > 0 && i.daysLeft <= 14)
+      .sort((a, b) => a.daysLeft - b.daysLeft)
+      .slice(0, 15),
+  [inventory, sales]);
+
+  // Udhaar by customer, with how old the oldest bill is.
+  const udhar = useMemo(() => {
+    const m = {};
+    orders.forEach((o) => {
+      const due = Number(o.sell || 0) - Number(o.amountPaid || 0);
+      if (o.status === "Returned" || due <= 0) return;
+      const k = String(o.phone || o.customer).replace(/\D/g, "").slice(-10) || o.customer;
+      const e = (m[k] = m[k] || { name: o.customer, phone: o.phone, due: 0, oldest: 0, bills: 0 });
+      e.due += due; e.bills += 1; e.oldest = Math.max(e.oldest, daysAgo(o.date));
+    });
+    return Object.values(m).sort((a, b) => b.oldest - a.oldest);
+  }, [orders]);
+  const bucket = (lo, hi) => udhar.filter((u) => u.oldest >= lo && u.oldest <= hi).reduce((t, u) => t + u.due, 0);
+
+  // Real profit per item: each bill's profit (after delivery, or the whole
+  // return loss) shared across its lines by value.
+  const itemProfit = useMemo(() => {
+    const m = {};
+    orders.forEach((o) => {
+      if (!Array.isArray(o.items) || o.items.length === 0) return;
+      const returned = o.status === "Returned";
+      const delivery = Number(o.deliveryCharge || 0);
+      const profit = returned
+        ? -(delivery + Number(o.returnCharge || 0) + Number(o.refundAmount || 0))
+        : Number(o.sell || 0) - Number(o.cost || 0) - delivery;
+      const worth = o.items.reduce((t, it) => t + Number(it.price || 0) * Number(it.qty || 0), 0) || 1;
+      o.items.forEach((it) => {
+        const share = (Number(it.price || 0) * Number(it.qty || 0)) / worth;
+        const e = (m[it.id] = m[it.id] || { name: it.name, units: 0, returns: 0, profit: 0 });
+        if (returned) e.returns += Number(it.qty || 0); else e.units += Number(it.qty || 0);
+        e.profit += profit * share;
+      });
+    });
+    return Object.values(m).filter((e) => e.units + e.returns > 0);
+  }, [orders]);
+  const bestItems = [...itemProfit].sort((a, b) => b.profit - a.profit).slice(0, 8);
+  const worstItems = [...itemProfit].sort((a, b) => a.profit - b.profit).slice(0, 8);
+
+  const repeat = useMemo(() => {
+    const m = {};
+    orders.forEach((o) => {
+      if (o.status === "Returned" || !o.phone) return;
+      const k = String(o.phone).replace(/\D/g, "").slice(-10);
+      const e = (m[k] = m[k] || { name: o.customer, phone: o.phone, orders: 0, spent: 0, last: "" });
+      e.orders += 1; e.spent += Number(o.sell || 0);
+      if (String(o.date) > e.last) e.last = String(o.date).slice(0, 10);
+    });
+    return Object.values(m).filter((c) => c.orders >= 3).sort((a, b) => b.orders - a.orders).slice(0, 20);
+  }, [orders]);
+
+  const [expMonth, setExpMonth] = useState(todayISO().slice(0, 7));
+  const exportCsv = () => {
+    const list = orders.filter((o) => String(o.date).slice(0, 7) === expMonth);
+    if (list.length === 0) return notify("Is mahine ka koi order nahi");
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const head = ["Date", "Order", "Customer", "Phone", "City", "Product", "Qty", "Sale", "Paid", "Due", "Status", "Method", "Sold by", "Billed by"];
+    if (isManagerOrAbove) head.push("Cost", "Delivery", "Profit");
+    const lines = [head.map(q).join(",")];
+    list.forEach((o) => {
+      const due = Math.max(0, Number(o.sell || 0) - Number(o.amountPaid || 0));
+      const row = [String(o.date).slice(0, 10), o.orderNo, o.customer, o.phone, o.city, o.product, o.qty, o.sell, o.amountPaid, due, o.status, o.method, o.soldBy, o.billedBy];
+      if (isManagerOrAbove) {
+        const profit = o.status === "Returned" ? -(Number(o.deliveryCharge || 0) + Number(o.returnCharge || 0) + Number(o.refundAmount || 0)) : Number(o.sell || 0) - Number(o.cost || 0) - Number(o.deliveryCharge || 0);
+        row.push(o.cost, o.deliveryCharge, profit);
+      }
+      lines.push(row.map(q).join(","));
+    });
+    const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `orders-${expMonth}.csv`; a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const box = { background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16 };
+  const H = ({ children, sub }) => (
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ fontSize: 14, fontWeight: 600 }}>{children}</div>
+      {sub && <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 2 }}>{sub}</div>}
+    </div>
+  );
+  const empty = (t) => <div style={{ fontSize: 12.5, color: COLORS.textFaint, padding: "6px 0" }}>{t}</div>;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <TargetBar orders={orders} settings={settings} role={role} notify={notify} onSaved={(n) => setSettings((s) => ({ ...s, monthly_target: n }))} />
+
+      <div className="mn-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+        <div style={box}>
+          <H sub="Pichle 30 din ki bikri ke hisaab se">Jaldi khatam hone wala stock</H>
+          {runningOut.length === 0 ? empty("Abhi koi item 14 din mein khatam hone wala nahi.") : (
+            <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Item</th><th>Baqi</th><th>Kitne din</th></tr></thead>
+              <tbody>{runningOut.map((i) => (
+                <tr key={i.id}><td>{i.name}</td><td className="mn-num">{Number(i.quantity)}</td>
+                  <td className="mn-num" style={{ color: i.daysLeft <= 5 ? COLORS.negative : COLORS.accent }}>~{Math.max(1, Math.round(i.daysLeft))} din</td></tr>
+              ))}</tbody></table></div>
+          )}
+        </div>
+        <div style={box}>
+          <H sub="30+ din se nahi bika — paisa yahan phansa hai">Slow-moving stock</H>
+          {slow.length === 0 ? empty("Koi item 30 din se zyada ruka hua nahi.") : (
+            <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Item</th><th>Qty</th><th>Kab se</th>{isManagerOrAbove && <th>Phansa paisa</th>}</tr></thead>
+              <tbody>{slow.map((i) => (
+                <tr key={i.id}><td>{i.name}</td><td className="mn-num">{Number(i.quantity)}</td>
+                  <td style={{ color: COLORS.textFaint, fontSize: 12 }}>{i.since > 3000 ? "kabhi nahi bika" : `${i.since} din`}</td>
+                  {isManagerOrAbove && <td className="mn-num">{fmt(i.stuck)}</td>}</tr>
+              ))}</tbody></table></div>
+          )}
+        </div>
+      </div>
+
+      <div style={box}>
+        <H sub="Kis ka paisa kitna purana baqi hai">Udhaar ki umar</H>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 10, marginBottom: 12 }}>
+          {[["0-7 din", 0, 7], ["8-15 din", 8, 15], ["16-30 din", 16, 30], ["30+ din", 31, 99999]].map(([label, lo, hi]) => (
+            <div key={label} style={{ background: COLORS.surface2, borderRadius: 10, padding: "10px 12px" }}>
+              <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>{label}</div>
+              <div className="mn-num" style={{ fontSize: 16, fontWeight: 600, color: lo > 15 ? COLORS.negative : COLORS.text }}>{fmt(bucket(lo, hi))}</div>
+            </div>
+          ))}
+        </div>
+        {udhar.length === 0 ? empty("Kisi par udhaar baqi nahi.") : (
+          <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Customer</th><th>Baqi</th><th>Purana bill</th><th></th></tr></thead>
+            <tbody>{udhar.slice(0, 25).map((u, idx) => (
+              <tr key={idx}><td>{u.name}<div style={{ fontSize: 11, color: COLORS.textFaint }}>{u.phone}</div></td>
+                <td className="mn-num" style={{ color: COLORS.negative }}>{fmt(u.due)}</td>
+                <td style={{ color: u.oldest > 30 ? COLORS.negative : COLORS.textFaint, fontSize: 12 }}>{u.oldest} din</td>
+                <td><WaButton phone={u.phone} label="Yaad dilayein" text={`Assalam o Alaikum ${String(u.name).split(" ")[0]}, aap ka Rs ${Math.round(u.due).toLocaleString("en-PK")} hamare paas baqi hai (${u.bills} bill). Meherbani kar ke jaldi ada kar dein. Shukriya!\n— Zaira's Collection`} /></td></tr>
+            ))}</tbody></table></div>
+        )}
+      </div>
+
+      {isManagerOrAbove && (
+        <div className="mn-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          <div style={box}>
+            <H sub="Delivery aur return ka nuqsan ghata kar">Sab se zyada asli munafa</H>
+            {bestItems.length === 0 ? empty("Abhi itna data nahi (items wale bills chahiyein).") : (
+              <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Item</th><th>Bika</th><th>Munafa</th></tr></thead>
+                <tbody>{bestItems.map((e, i) => <tr key={i}><td>{e.name}</td><td className="mn-num">{e.units}</td><td className="mn-num" style={{ color: e.profit >= 0 ? COLORS.positive : COLORS.negative }}>{fmt(e.profit)}</td></tr>)}</tbody></table></div>
+            )}
+          </div>
+          <div style={box}>
+            <H sub="Kaagaz par munafa, par returns ki wajah se kam">Kam munafa / nuqsan wale</H>
+            {worstItems.length === 0 ? empty("Abhi itna data nahi.") : (
+              <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Item</th><th>Bika</th><th>Return</th><th>Munafa</th></tr></thead>
+                <tbody>{worstItems.map((e, i) => <tr key={i}><td>{e.name}</td><td className="mn-num">{e.units}</td><td className="mn-num">{e.returns}</td><td className="mn-num" style={{ color: e.profit >= 0 ? COLORS.positive : COLORS.negative }}>{fmt(e.profit)}</td></tr>)}</tbody></table></div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div style={box}>
+        <H sub="3 ya us se zyada baar khareedne wale">Repeat customers</H>
+        {repeat.length === 0 ? empty("Abhi koi customer 3 baar se zyada nahi aaya.") : (
+          <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Customer</th><th>Orders</th><th>Total</th><th>Aakhri</th><th></th></tr></thead>
+            <tbody>{repeat.map((c, i) => (
+              <tr key={i}><td>{c.name}<div style={{ fontSize: 11, color: COLORS.textFaint }}>{c.phone}</div></td>
+                <td className="mn-num">{c.orders}</td><td className="mn-num">{fmt(c.spent)}</td>
+                <td style={{ color: COLORS.textFaint, fontSize: 12 }}>{c.last}</td>
+                <td><WaButton phone={c.phone} label="Naya maal" text={`Assalam o Alaikum ${String(c.name).split(" ")[0]}, hamari taraf se shukriya! Naya maal aa gaya hai — dekhne ke liye reply karein ya zairascollection.com visit karein.\n— Zaira's Collection`} /></td></tr>
+            ))}</tbody></table></div>
+        )}
+      </div>
+
+      <div style={box}>
+        <H sub="Excel mein khulne wali file (CSV)">Orders export</H>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input type="month" className="mn-input" style={{ width: 170 }} value={expMonth} onChange={(e) => setExpMonth(e.target.value || todayISO().slice(0, 7))} />
+          <button className="mn-btn" onClick={exportCsv}>Download</button>
+        </div>
+      </div>
     </div>
   );
 }

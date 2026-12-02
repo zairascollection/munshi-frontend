@@ -24,8 +24,20 @@ export function setToken(token) {
   } catch { /* storage unavailable, fine to no-op */ }
 }
 
+// "Kyun badla?" — set right before an edit/delete; sent as a header on the
+// requests that follow for a few seconds, then forgotten. The server writes
+// it into the change history next to who/what/when.
+let changeReason = null;
+let changeReasonTimer = null;
+export function setChangeReason(text) {
+  changeReason = text ? String(text).trim() : null;
+  if (changeReasonTimer) clearTimeout(changeReasonTimer);
+  if (changeReason) changeReasonTimer = setTimeout(() => { changeReason = null; }, 6000);
+}
+
 async function request(path, { method = "GET", body } = {}) {
   const headers = { "Content-Type": "application/json" };
+  if (changeReason && method !== "GET") headers["x-change-reason"] = encodeURIComponent(changeReason);
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -59,8 +71,8 @@ export async function me() {
 export async function changePassword(oldPassword, newPassword) {
   return request("/auth/change-password", { method: "POST", body: { oldPassword, newPassword } });
 }
-export async function createUser({ name, email, password, role }) {
-  return request("/auth/users", { method: "POST", body: { name, email, password, role } });
+export async function createUser({ name, email, password, role, sellerType }) {
+  return request("/auth/users", { method: "POST", body: { name, email, password, role, sellerType } });
 }
 export async function listUsers() {
   return request("/auth/users");
@@ -74,7 +86,7 @@ export async function removeUser(id) {
 const FIELD_MAPS = {
   orders: {
     orderNo: "order_no", amountPaid: "amount_paid", dueDate: "due_date",
-    billedBy: "billed_by", returnReason: "return_reason",
+    billedBy: "billed_by", returnReason: "return_reason", customerEmail: "customer_email",
     deliveryCharge: "delivery_charge", returnCharge: "return_charge",
     confirmationStatus: "confirmation_status", confirmedAt: "confirmed_at",
     soldBy: "sold_by", soldByType: "sold_by_type", consignmentId: "consignment_id",
@@ -364,4 +376,23 @@ export async function savePurchaseBill(id, { billImage, billAmount }) {
     method: "PUT",
     body: { bill_image: billImage, bill_amount: billAmount },
   });
+}
+
+
+// --- Bill portal (bill-only logins; also usable by every other role) ---
+export async function billItems() { return request("/bill/items"); }
+export async function billMine() { return request("/bill/mine"); }
+export async function billCreate(payload) { return request("/bill", { method: "POST", body: payload }); }
+
+// --- Attendance (manager / owner) ---
+export async function getAttendance(month) { return request(`/attendance?month=${encodeURIComponent(month)}`); }
+export async function setAttendance(payload) { return request("/attendance", { method: "PUT", body: payload }); }
+
+// --- Public order tracking (no login) ---
+export async function trackOrder(order, phone) {
+  const res = await fetch(`${BASE_URL}/track?order=${encodeURIComponent(order)}&phone=${encodeURIComponent(phone)}`);
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) throw new Error((data && data.error) || "Lookup nahi ho saka");
+  return data;
 }

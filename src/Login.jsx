@@ -39,8 +39,8 @@ export default function Login({ onLoggedIn }) {
   };
 
   return (
-    <div style={{ background: COLORS.bg, minHeight: 640, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Inter', sans-serif", color: COLORS.text, borderRadius: 10, border: `1px solid ${COLORS.border}` }}>
-      <form onSubmit={submit} style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 32, width: 320 }}>
+    <div style={{ background: COLORS.bg, minHeight: "100dvh", padding: "16px", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Inter', sans-serif", color: COLORS.text }}>
+      <form onSubmit={submit} style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 14, padding: 28, width: "100%", maxWidth: 360 }}>
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
           <LogoMark size={48} />
         </div>
@@ -68,6 +68,7 @@ export default function Login({ onLoggedIn }) {
           {loading ? "Signing in..." : "Sign in"}
         </button>
         <div style={{ marginTop: 14 }}><ThemeToggle /></div>
+        <a href="/?track=1" style={{ display: "block", textAlign: "center", marginTop: 12, fontSize: 12, color: COLORS.textFaint }}>Customer hain? Apna order track karein</a>
       </form>
     </div>
   );
