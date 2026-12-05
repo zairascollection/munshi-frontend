@@ -6,7 +6,7 @@ import {
   Landmark, ScanLine, LogOut, RefreshCw, Pencil, Undo2, Megaphone,
   Settings as SettingsIcon, CalendarDays, FileText, History as HistoryIcon,
   MessageCircle, Truck as TruckIcon, PackagePlus, Factory, Menu, ShieldAlert, Check, Bell,
-  PackageCheck, UserCheck, ChevronDown,
+  PackageCheck, UserCheck, ChevronDown, Tag, Camera,
 } from "lucide-react";
 import ThemeToggle from "./ThemeToggle";
 import Login from "./Login";
@@ -40,9 +40,11 @@ import {
   pushStockToWebsite, API_BASE_URL,
   listPayments, addPayment, removePayment, undoReturn,
   listConsignments, getConsignment, createConsignment, settleConsignment, removeConsignment, listSellers,
-  backupStatus, downloadBackup, restoreBackup,
+  backupStatus, backupEmailStatus, sendBackupEmail, downloadBackup, restoreBackup,
   billItems, billMine, billCreate, getAttendance, setAttendance, setChangeReason,
+  getClientErrors, clearClientErrors,
 } from "./api";
+import { barcodeSvg } from "./barcode";
 
 
 
@@ -75,7 +77,8 @@ const amountDueOf = (o) => Math.max(0, Number(o.sell || 0) - Number(o.amountPaid
 
 // Bump this whenever a build goes out. It is shown in the sidebar so a
 // device running yesterday's app can be spotted in one look.
-const APP_BUILD = "2026-11-27a";
+const APP_BUILD = "2026-12-05b";
+if (typeof window !== "undefined") window.__MUNSHI_BUILD__ = APP_BUILD;
 
 const NAV = [
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid, ownerOnly: false },
@@ -86,6 +89,7 @@ const NAV = [
   { id: "employees", label: "Employees", icon: Users, ownerOnly: false },
   { id: "returns", label: "Returns", icon: Undo2, ownerOnly: false },
   { id: "dayclose", label: "Day close", icon: CalendarDays, ownerOnly: true, managerOk: true },
+  { id: "labels", label: "Barcode labels", icon: Tag, ownerOnly: false },
   { id: "insights", label: "Insights", icon: TrendingUp, ownerOnly: true, managerOk: true },
   { id: "attendance", label: "Attendance", icon: UserCheck, ownerOnly: true, managerOk: true },
   { id: "consignments", label: "Stock diya hua", icon: PackageCheck, ownerOnly: false },
@@ -108,7 +112,7 @@ const NAV = [
 // Sidebar sections — with 15 screens a flat list is hard to scan, so the
 // nav is grouped by what you're actually trying to do.
 const NAV_SECTIONS = [
-  { title: "Daily kaam", ids: ["dashboard", "pos", "inventory", "orders", "returns", "customers", "dayclose", "insights"] },
+  { title: "Daily kaam", ids: ["dashboard", "pos", "inventory", "labels", "orders", "returns", "customers", "dayclose", "insights"] },
   { title: "Stock aana / jana", ids: ["purchases", "suppliers", "consignments", "supplierReturns"] },
   { title: "Paisa", ids: ["profit", "monthly", "reports", "finance", "accounts", "expenses", "adspend"] },
   { title: "Log & settings", ids: ["employees", "attendance", "affiliates", "team", "settings", "history"] },
@@ -157,6 +161,10 @@ export default function App() {
   const [changingPw, setChangingPw] = useState(false);
   const isMobile = useIsMobile();
   const [navOpen, setNavOpen] = useState(false);
+  const [posPrefill, setPosPrefill] = useState(null);
+  useEffect(() => {
+    try { localStorage.setItem("munshi-user-label", user ? `${user.name} (${user.role})` : ""); } catch { /* ignore */ }
+  }, [user]);
   // Queue of list changes waiting to be pushed to the server — see update().
   const pendingSync = useRef([]);
 
@@ -494,14 +502,15 @@ export default function App() {
         <TopBar tab={tab} role={role} isMobile={isMobile} onMenu={() => setNavOpen(true)} />
         <div className="mn-scroll mn-pad" style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: isMobile ? "16px 14px" : "24px 28px" }}>
           {tab === "dashboard" && <Dashboard data={data} metrics={metrics} setTab={setTab} role={role} notify={notify} settings={settings} setSettings={setSettings} />}
-          {tab === "pos" && <POS data={data} update={update} notify={notify} user={user} role={role} />}
+          {tab === "pos" && <POS data={data} update={update} notify={notify} user={user} role={role} prefill={posPrefill} onPrefillUsed={() => setPosPrefill(null)} />}
           {tab === "inventory" && <Inventory items={data.inventory} update={(fn) => update("inventory", fn)} notify={notify} role={role} />}
-          {tab === "orders" && <Orders orders={data.orders} inventory={data.inventory} accounts={data.accounts || []} update={(fn) => update("orders", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} user={user} settings={settings} reload={() => loadAll(role)} />}
+          {tab === "orders" && <Orders orders={data.orders} inventory={data.inventory} accounts={data.accounts || []} update={(fn) => update("orders", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} user={user} settings={settings} reload={() => loadAll(role)} onExchange={(o) => { setPosPrefill({ customer: o.customer, phone: o.phone, city: o.city }); setTab("pos"); }} />}
           {tab === "returns" && <Returns orders={data.orders} notify={notify} role={role} settings={settings} reload={() => loadAll(role)} />}
           {tab === "consignments" && <Consignments inventory={data.inventory} affiliates={data.affiliates || []} orders={data.orders} notify={notify} role={role} reload={() => loadAll(role)} />}
           {tab === "customers" && <Customers orders={data.orders} notify={notify} role={role} />}
           {tab === "employees" && <Employees employees={data.employees} accounts={data.accounts || []} update={(fn) => update("employees", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} />}
           {tab === "dayclose" && (role === "owner" || role === "manager") && <DayClose data={data} />}
+          {tab === "labels" && <Labels items={data.inventory} update={(fn) => update("inventory", fn)} notify={notify} />}
           {tab === "insights" && (role === "owner" || role === "manager") && <Insights data={data} settings={settings} setSettings={setSettings} role={role} notify={notify} />}
           {tab === "attendance" && (role === "owner" || role === "manager") && <Attendance employees={data.employees || []} notify={notify} />}
           {tab === "reports" && <Reports data={data} role={role} />}
@@ -517,7 +526,7 @@ export default function App() {
           {tab === "affiliates" && (role === "owner" || role === "manager") && <Affiliates affiliates={data.affiliates} accounts={data.accounts || []} update={(fn) => update("affiliates", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} />}
           {tab === "team" && role === "owner" && <Team notify={notify} currentUserId={user.id} />}
           {tab === "settings" && (role === "owner" || role === "manager") && <CostSettings settings={settings} onSaved={setSettings} notify={notify} />}
-          {tab === "history" && role === "owner" && <AuditLogPanel notify={notify} />}
+          {tab === "history" && role === "owner" && <><AuditLogPanel notify={notify} /><ErrorsPanel notify={notify} /></>}
         </div>
         {isMobile && (
           // Thumb-reach navigation: the four screens used all day, plus
@@ -755,6 +764,7 @@ function Dashboard({ data, metrics, setTab, role, notify, settings = {}, setSett
         {isManagerOrAbove && <StatCard label="Stock value at sale price" value={fmt(metrics.stockSaleValue)} sub="If everything sells" />}
       </div>
 
+      {isOwner && <BackupReminder onGo={() => setTab("settings")} />}
       <TargetBar orders={data.orders} settings={settings} role={role} notify={notify} onSaved={(n) => setSettings((s) => ({ ...s, monthly_target: n }))} />
 
       <div className="mn-grid-2" style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 16 }}>
@@ -1453,7 +1463,7 @@ function PaymentEditor({ order, accounts, onSave, onClose }) {
   );
 }
 
-function Orders({ orders, inventory, accounts, update, updateAccounts, notify, role, user, settings, reload }) {
+function Orders({ orders, inventory, accounts, update, updateAccounts, notify, role, user, settings, reload, onExchange }) {
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [returning, setReturning] = useState(null);
@@ -1464,6 +1474,7 @@ function Orders({ orders, inventory, accounts, update, updateAccounts, notify, r
   const [sellerFilter, setSellerFilter] = useState("");
   const [sendingBulk, setSendingBulk] = useState(false);
   const [confirmOnly, setConfirmOnly] = useState(false);
+  const [exchangeFrom, setExchangeFrom] = useState(null);
   const isOwner = role === "owner";
   const isManagerOrAbove = role === "owner" || role === "manager";
 
@@ -1656,8 +1667,14 @@ function Orders({ orders, inventory, accounts, update, updateAccounts, notify, r
         <ReturnForm
           order={returning}
           settings={settings}
-          onCancel={() => setReturning(null)}
-          onDone={(msg) => { setReturning(null); notify(msg); reload && reload(); }}
+          onCancel={() => { setReturning(null); setExchangeFrom(null); }}
+          onDone={(msg) => {
+            const ex = exchangeFrom;
+            setReturning(null); setExchangeFrom(null); notify(msg); reload && reload();
+            // Exchange: the old piece is now returned (stock back, refund
+            // recorded); carry on straight into a new bill for the same customer.
+            if (ex && onExchange) onExchange(ex);
+          }}
         />
       )}
       {shown.length === 0 ? <EmptyRow text={dueOnly ? "Kisi customer par udhaar baqi nahi." : "Abhi tak koi order nahi."} /> : (
@@ -1721,6 +1738,11 @@ function Orders({ orders, inventory, accounts, update, updateAccounts, notify, r
                       {o.status !== "Returned" && (
                         <button className="mn-btn-ghost" style={{ fontSize: 11, padding: "4px 8px" }} onClick={() => setReturning(o)}>
                           <Undo2 size={12} /> Return
+                        </button>
+                      )}
+                      {o.status !== "Returned" && (
+                        <button className="mn-btn-ghost" style={{ fontSize: 11, padding: "4px 8px" }} title="Purana wapis lein, naya dein" onClick={() => { setExchangeFrom(o); setReturning(o); }}>
+                          <RefreshCw size={12} /> Exchange
                         </button>
                       )}
                     </div>
@@ -2702,6 +2724,7 @@ function BillPortal({ user, onLogout, onChangePassword }) {
   const [receipt, setReceipt] = useState(null);
   const [msg, setMsg] = useState("");
   const [view, setView] = useState("new");      // new | mine
+  const [scanning, setScanning] = useState(false);
   const [mine, setMine] = useState(null);
 
   const loadStock = () => billItems().then(setStock).catch((e) => setMsg(`Stock load nahi hua: ${e.message}`));
@@ -2827,7 +2850,19 @@ function BillPortal({ user, onLogout, onChangePassword }) {
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <div style={card}>
               <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 10 }}>1. Article chunein</div>
-              <input className="mn-input" placeholder="Naam / SKU se dhoondein" value={search} onChange={(e) => setSearch(e.target.value)} style={{ marginBottom: 10 }} />
+              <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+                <input className="mn-input" placeholder="Naam / SKU se dhoondein" value={search} onChange={(e) => setSearch(e.target.value)} />
+                <button type="button" className="mn-btn-ghost" onClick={() => setScanning(true)} title="Camera se scan"><Camera size={16} /></button>
+              </div>
+              {scanning && <CameraScanner onClose={() => setScanning(false)} onCode={(code) => {
+                const hit = (stock || []).find((i) => String(i.sku || "").toLowerCase() === String(code).trim().toLowerCase());
+                if (!hit) return flash(`"${code}" inventory mein nahi mila`);
+                setCart((c) => {
+                  const q = Math.min((c[hit.id] || 0) + 1, hit.quantity);
+                  return { ...c, [hit.id]: q };
+                });
+                flash(`${hit.name} add ho gaya`);
+              }} />}
               {!stock ? <div style={{ color: COLORS.textFaint, padding: 12 }}>Stock load ho raha hai...</div> :
                visible.length === 0 ? <div style={{ color: COLORS.textFaint, padding: 12, textAlign: "center" }}>Koi article nahi mila.</div> : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 360, overflowY: "auto" }}>
@@ -3247,6 +3282,283 @@ function Insights({ data, settings, setSettings, role, notify }) {
   );
 }
 
+// =====================================================================
+// Camera barcode scanner — uses the phone's own camera through the
+// browser's BarcodeDetector (Chrome / Android). Not every browser has it
+// (iPhone Safari does not), so it says so plainly instead of failing
+// silently; a Bluetooth/USB scanner or typing the SKU still works.
+// =====================================================================
+function CameraScanner({ onCode, onClose, continuous = true }) {
+  const videoRef = useRef(null);
+  const [error, setError] = useState("");
+  const [last, setLast] = useState("");
+
+  useEffect(() => {
+    let stream = null;
+    let stopped = false;
+    let timer = null;
+    const lastSeen = { code: "", at: 0 };
+
+    (async () => {
+      if (!("BarcodeDetector" in window)) {
+        setError("Is browser mein camera scan nahi chalta. Android par Chrome istemal karein, ya SKU type karein / scanner lagayein.");
+        return;
+      }
+      try {
+        const detector = new window.BarcodeDetector({ formats: ["code_128", "ean_13", "ean_8", "upc_a", "code_39", "qr_code"] });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+        if (stopped) { stream.getTracks().forEach((t) => t.stop()); return; }
+        const video = videoRef.current;
+        video.srcObject = stream;
+        await video.play();
+        const tick = async () => {
+          if (stopped) return;
+          try {
+            const found = await detector.detect(video);
+            if (found.length) {
+              const code = found[0].rawValue;
+              const now = Date.now();
+              // The same label stays in view for a second or two — count it once.
+              if (code !== lastSeen.code || now - lastSeen.at > 2500) {
+                lastSeen.code = code; lastSeen.at = now;
+                setLast(code);
+                if (navigator.vibrate) navigator.vibrate(60);
+                onCode(code);
+                if (!continuous) { onClose(); return; }
+              }
+            }
+          } catch { /* a bad frame — try the next one */ }
+          timer = setTimeout(tick, 250);
+        };
+        tick();
+      } catch (err) {
+        setError(err && err.name === "NotAllowedError" ? "Camera ki ijazat nahi mili. Browser ki settings mein camera allow karein." : `Camera nahi khul saka: ${err.message}`);
+      }
+    })();
+
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "var(--mn-overlay)", zIndex: 80, display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
+      <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 14, padding: 14, width: "100%", maxWidth: 420 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+          <b style={{ fontSize: 14 }}>Barcode scan karein</b>
+          <button className="mn-btn-ghost" onClick={onClose} style={{ padding: "5px 10px" }}>Band</button>
+        </div>
+        {error ? (
+          <div style={{ padding: 12, borderRadius: 10, background: COLORS.negativeDim, color: COLORS.negative, fontSize: 13 }}>{error}</div>
+        ) : (
+          <>
+            <video ref={videoRef} playsInline muted style={{ width: "100%", borderRadius: 10, background: "#000", maxHeight: "50dvh", objectFit: "cover" }} />
+            <div style={{ fontSize: 12, color: COLORS.textFaint, marginTop: 8, textAlign: "center" }}>
+              {last ? `Aakhri scan: ${last}` : "Label ko camera ke saamne rakhein"}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// Barcode labels — pick items, choose how many stickers each, print.
+// The barcode is the item's SKU (Code 128), which is exactly what the
+// POS scan looks up, so a printed label scans straight back into a bill.
+// =====================================================================
+function Labels({ items, update, notify }) {
+  const [q, setQ] = useState("");
+  const [copies, setCopies] = useState({});     // id -> number of labels
+  const [size, setSize] = useState("a4");       // a4 | sticker
+  const [showPrice, setShowPrice] = useState(true);
+
+  const list = items
+    .filter((i) => `${i.name} ${i.sku || ""} ${i.size || ""} ${i.color || ""}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const picked = items.filter((i) => Number(copies[i.id]) > 0);
+  const noSku = picked.filter((i) => !i.sku);
+  const totalLabels = picked.reduce((t, i) => t + Number(copies[i.id] || 0), 0);
+
+  const setCopy = (id, n) => setCopies((c) => ({ ...c, [id]: Math.max(0, Math.min(200, Math.floor(Number(n) || 0))) }));
+  const selectInStock = () => {
+    const next = {};
+    items.filter((i) => Number(i.quantity) > 0).forEach((i) => { next[i.id] = Number(i.quantity); });
+    setCopies(next);
+  };
+
+  // Items with no SKU can't be scanned. Give each a short unique code.
+  const makeSkus = () => {
+    let n = items.reduce((m, i) => {
+      const hit = /^ZC-(\d+)$/.exec(String(i.sku || ""));
+      return hit ? Math.max(m, Number(hit[1])) : m;
+    }, 0);
+    const ids = new Set(noSku.map((i) => i.id));
+    update((l) => l.map((i) => (ids.has(i.id) ? { ...i, sku: `ZC-${String(++n).padStart(5, "0")}` } : i)));
+    notify(`${ids.size} item(s) ko SKU mil gaya`);
+  };
+
+  const sheetStyle = size === "a4"
+    ? { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4mm", padding: "8mm" }
+    : { display: "block" };
+  const labelStyle = size === "a4"
+    ? { border: "0.3mm dashed #999", padding: "2mm", height: "30mm", pageBreakInside: "avoid", breakInside: "avoid" }
+    : { width: "50mm", height: "30mm", padding: "1.5mm", pageBreakAfter: "always", breakAfter: "page", overflow: "hidden" };
+
+  const labels = [];
+  picked.forEach((i) => {
+    const code = i.sku || String(i.id).slice(0, 8);
+    for (let k = 0; k < Number(copies[i.id]); k++) labels.push({ key: `${i.id}-${k}`, item: i, code });
+  });
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <style>{`
+        @media print {
+          body * { visibility: hidden !important; }
+          .mn-labelsheet, .mn-labelsheet * { visibility: visible !important; }
+          .mn-labelsheet { position: absolute; left: 0; top: 0; width: 100%; background: #fff; color: #000; }
+          .mn-noprint { display: none !important; }
+          ${size === "sticker" ? "@page { size: 50mm 30mm; margin: 0; }" : "@page { size: A4; margin: 0; }"}
+        }
+        .mn-labelsheet { display: none; }
+        @media print { .mn-labelsheet { display: block; } }
+      `}</style>
+
+      <div className="mn-noprint" style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
+          <input className="mn-input" style={{ flex: "1 1 200px", maxWidth: 320 }} placeholder="Item dhoondein" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select className="mn-input" style={{ width: "auto" }} value={size} onChange={(e) => setSize(e.target.value)}>
+            <option value="a4">A4 sheet (3 labels ek line mein)</option>
+            <option value="sticker">Sticker printer (50×30 mm)</option>
+          </select>
+          <label style={{ fontSize: 12.5, color: COLORS.textDim, display: "flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} /> Price dikhayein
+          </label>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="mn-btn-ghost" onClick={selectInStock}>Stock ke hisaab se sab chunein</button>
+          <button className="mn-btn-ghost" onClick={() => setCopies({})}>Saaf karein</button>
+          {noSku.length > 0 && <button className="mn-btn-ghost" style={{ color: COLORS.accent }} onClick={makeSkus}>{noSku.length} bina SKU walon ko SKU dein</button>}
+          <button className="mn-btn" disabled={totalLabels === 0 || noSku.length > 0} onClick={() => window.print()}>
+            Print ({totalLabels} labels)
+          </button>
+        </div>
+        {noSku.length > 0 && <div style={{ fontSize: 12, color: COLORS.accent, marginTop: 8 }}>Kuch chune hue items ka SKU nahi hai — scan ke liye SKU zaroori hai. Upar wala button dabayein.</div>}
+      </div>
+
+      <div className="mn-noprint" style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, overflow: "hidden" }}>
+        {list.length === 0 ? <EmptyRow text="Koi item nahi mila." /> : (
+          <div className="mn-tablewrap"><table className="mn-table">
+            <thead><tr><th>Item</th><th>SKU</th><th>Price</th><th>Stock</th><th>Labels</th></tr></thead>
+            <tbody>
+              {list.map((i) => (
+                <tr key={i.id}>
+                  <td>{i.name}<div style={{ fontSize: 11, color: COLORS.textFaint }}>{[i.size, i.color].filter(Boolean).join(" · ")}</div></td>
+                  <td style={{ fontFamily: "monospace", fontSize: 12 }}>{i.sku || <span style={{ color: COLORS.accent }}>—</span>}</td>
+                  <td className="mn-num">{fmt(i.price)}</td>
+                  <td className="mn-num">{Number(i.quantity)}</td>
+                  <td style={{ width: 90 }}>
+                    <input className="mn-input" type="number" min="0" style={{ padding: "6px 8px" }} value={copies[i.id] || ""} placeholder="0" onChange={(e) => setCopy(i.id, e.target.value)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+      </div>
+
+      <div className="mn-labelsheet" style={sheetStyle}>
+        {labels.map(({ key, item, code }) => (
+          <div key={key} style={{ ...labelStyle, textAlign: "center", fontFamily: "Arial, sans-serif", color: "#000", background: "#fff" }}>
+            <div style={{ fontSize: "8pt", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</div>
+            <div style={{ fontSize: "7pt" }}>{[item.size, item.color].filter(Boolean).join(" · ")}{showPrice ? `${item.size || item.color ? "  " : ""}Rs ${Math.round(Number(item.price)).toLocaleString("en-PK")}` : ""}</div>
+            <div style={{ height: "17mm" }} dangerouslySetInnerHTML={{ __html: barcodeSvg(code, { height: 40, module: 1.5, showText: true }) }} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// Owner-only: errors the app reported from people's browsers, and the
+// reminder to take a backup when the last one is getting old.
+// =====================================================================
+function ErrorsPanel({ notify }) {
+  const [rows, setRows] = useState(null);
+  const load = () => getClientErrors().then(setRows).catch(() => setRows([]));
+  useEffect(() => { load(); }, []);
+  const clear = async () => {
+    if (!window.confirm("Saari error list saaf karein?")) return;
+    try { await clearClientErrors(); setRows([]); notify("Saaf ho gayi"); } catch (e) { notify(e.message); }
+  };
+  return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16, marginTop: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <div>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>App ki errors</div>
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>Jab bhi kisi ke phone/computer par app mein koi ghalti aati hai, yahan khud likh jati hai.</div>
+        </div>
+        {rows && rows.length > 0 && <button className="mn-btn-ghost" onClick={clear} style={{ fontSize: 12 }}>Saaf karein</button>}
+      </div>
+      {rows === null ? <EmptyRow text="Loading..." /> : rows.length === 0 ? (
+        <div style={{ fontSize: 12.5, color: COLORS.positive }}>Koi error report nahi hui.</div>
+      ) : (
+        <div className="mn-tablewrap"><table className="mn-table">
+          <thead><tr><th>Kab</th><th>Kya hua</th><th>Kis ne</th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <tr key={r.id}>
+              <td style={{ whiteSpace: "nowrap", fontSize: 12, color: COLORS.textFaint }}>{String(r.created_at).slice(0, 16).replace("T", " ")}</td>
+              <td style={{ fontSize: 12.5 }}>{r.message}<div style={{ fontSize: 10.5, color: COLORS.textFaint }}>{r.page} · build {r.build}</div></td>
+              <td style={{ fontSize: 12, color: COLORS.textFaint }}>{r.user_label || "—"}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
+  );
+}
+
+function BackupReminder({ onGo }) {
+  const [mail, setMail] = useState(undefined); // undefined = loading
+  useEffect(() => { backupEmailStatus().then(setMail).catch(() => setMail(null)); }, []);
+  if (mail === undefined) return null;
+
+  const box = (bad, children) => (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", background: bad ? COLORS.negativeDim : COLORS.accentDim, border: `1px solid ${bad ? COLORS.negative : COLORS.accent}`, borderRadius: 12, padding: "12px 16px" }}>
+      <div style={{ fontSize: 13 }}>{children}</div>
+      <button className="mn-btn" style={{ fontSize: 12.5, padding: "7px 12px" }} onClick={onGo}>{bad ? "Theek karein" : "Backup lein"}</button>
+    </div>
+  );
+
+  // Automatic e-mail backup is on: only speak up if it has stopped working.
+  if (mail && mail.configured) {
+    const lastOk = mail.lastOk ? new Date(mail.lastOk.created_at).getTime() : 0;
+    const days = lastOk ? Math.floor((Date.now() - lastOk) / 86400000) : null;
+    if (days !== null && days < 3) return null;
+    const lastErr = mail.recent && mail.recent[0] && !mail.recent[0].ok ? mail.recent[0].error : null;
+    // A brand-new setup has no runs yet; the first one happens at 2 am.
+    if (days === null && !(mail.recent && mail.recent.length)) return null;
+    return box(true, <>
+      <b>Automatic email backup ruk gaya hai.</b>{" "}
+      <span style={{ color: COLORS.textDim }}>{days === null ? "Abhi tak koi kamyab backup email nahi hua." : `Aakhri kamyab backup ${days} din pehle gaya.`}{lastErr ? ` Wajah: ${lastErr}` : ""}</span>
+    </>);
+  }
+
+  let last = null;
+  try { last = localStorage.getItem("munshi-last-backup"); } catch { /* storage blocked */ }
+  const age = last ? Math.floor((Date.now() - new Date(last).getTime()) / 86400000) : null;
+  if (age !== null && age < 7) return null;
+  return box(false, <>
+    <b>Backup lene ka waqt.</b>{" "}
+    <span style={{ color: COLORS.textDim }}>{age === null ? "Is device se abhi tak koi backup nahi liya gaya." : `Aakhri backup ${age} din pehle liya tha.`} Hafte mein ek baar zaroor lein.</span>
+  </>);
+}
+
 function RowLine({ label, value, bold, negative }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", fontSize: bold ? 13.5 : 12.5, fontWeight: bold ? 700 : 400, color: negative ? COLORS.negative : COLORS.text, padding: "3px 0" }}>
@@ -3384,7 +3696,7 @@ function ReceiptView({ receipt, onNew, inventory = [], backLabel = "New bill", o
   );
 }
 
-function POS({ data, update, notify, user, role }) {
+function POS({ data, update, notify, user, role, prefill, onPrefillUsed }) {
   const isManagerOrAbove = role === "owner" || role === "manager";
   const [cart, setCart] = useState([]);
   const [search, setSearch] = useState("");
@@ -3436,19 +3748,29 @@ function POS({ data, update, notify, user, role }) {
       }];
     });
   };
-  const handleScan = (e) => {
-    if (e.key !== "Enter") return;
-    const code = scanCode.trim().toLowerCase();
+  const lookupCode = (raw) => {
+    const code = String(raw || "").trim().toLowerCase();
     if (!code) return;
     const match = data.inventory.find((i) => (i.sku || "").toLowerCase() === code);
     if (match) {
       addToCart(match);
       notify(`${match.name} added`);
     } else {
-      notify("SKU not found");
+      notify(`SKU "${raw}" nahi mila`);
     }
+  };
+  const handleScan = (e) => {
+    if (e.key !== "Enter") return;
+    lookupCode(scanCode);
     setScanCode("");
   };
+  const [camera, setCamera] = useState(false);
+  // "Exchange" from Orders lands here with the customer already filled in.
+  useEffect(() => {
+    if (!prefill) return;
+    setCustomer(prefill.customer || ""); setPhone(prefill.phone || ""); setCity(prefill.city || "");
+    onPrefillUsed && onPrefillUsed();
+  }, [prefill]);
   const photoOf = (c) => linePhoto(c, data.inventory);
   const changeQty = (id, delta) => {
     const stockOf = (x) => Number((data.inventory.find((i) => i.id === x.id) || {}).quantity || 0);
@@ -3527,12 +3849,16 @@ function POS({ data, update, notify, user, role }) {
         <div style={{ position: "relative", marginBottom: 10 }}>
           <ScanLine size={14} style={{ position: "absolute", left: 9, top: 9, color: COLORS.accent }} />
           <input
-            className="mn-input" style={{ paddingLeft: 30 }}
+            className="mn-input" style={{ paddingLeft: 30, paddingRight: 44 }}
             placeholder="Scan barcode or type SKU + Enter"
             value={scanCode}
             onChange={(e) => setScanCode(e.target.value)}
             onKeyDown={handleScan}
           />
+          <button type="button" onClick={() => setCamera(true)} title="Camera se scan" className="mn-btn-ghost" style={{ position: "absolute", right: 3, top: 3, padding: "5px 9px" }}>
+            <Camera size={14} />
+          </button>
+          {camera && <CameraScanner onCode={lookupCode} onClose={() => setCamera(false)} />}
         </div>
         <SearchBox value={search} onChange={setSearch} />
         <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6, maxHeight: 380, overflowY: "auto" }} className="mn-scroll">
@@ -3779,7 +4105,6 @@ function ExpenseForm({ accounts, onCancel, onSave }) {
           </select>
         </div>
       </div>
-      {footer && footer(vals)}
       <div style={{ marginTop: 14, display: "flex", gap: 8 }}>
         <button className="mn-btn" onClick={submit}>Save</button>
         <button className="mn-btn-ghost" onClick={onCancel}>Cancel</button>
@@ -6295,8 +6620,21 @@ function BackupPanel({ notify }) {
   const [busy, setBusy] = useState("");
   const [restoreFile, setRestoreFile] = useState(null);
   const [confirmText, setConfirmText] = useState("");
+  const [mail, setMail] = useState(null);
 
   useEffect(() => { backupStatus().then(setStatus).catch(() => {}); }, []);
+  const loadMail = () => backupEmailStatus().then(setMail).catch(() => {});
+  useEffect(() => { loadMail(); }, []);
+
+  const emailNow = async (full) => {
+    setBusy(full ? "mailfull" : "mail");
+    try {
+      const res = await sendBackupEmail({ full });
+      notify(`Backup email ho gaya (${res.to})`);
+    } catch (err) {
+      notify(`Email nahi gayi: ${err.message}`);
+    } finally { setBusy(""); loadMail(); }
+  };
 
   const stamp = todayISO();
 
@@ -6305,6 +6643,7 @@ function BackupPanel({ notify }) {
     try {
       const backup = await downloadBackup({ includeImages });
       saveFile(JSON.stringify(backup), `munshi-backup-${stamp}${includeImages ? "" : "-light"}.json`);
+      try { localStorage.setItem("munshi-last-backup", new Date().toISOString()); } catch { /* storage blocked */ }
       notify("Backup download ho gaya — ab isay Drive ya phone mein save karein");
     } catch (err) {
       notify(`Backup failed: ${err.message}`);
@@ -6374,6 +6713,25 @@ function BackupPanel({ notify }) {
       ) : (
         <div style={{ fontSize: 12.5, color: COLORS.textFaint, marginBottom: 14 }}>Status load ho raha hai...</div>
       )}
+
+      <div style={{ background: COLORS.surface2, border: `1px solid ${COLORS.borderSoft}`, borderRadius: 9, padding: 12, marginBottom: 14 }}>
+        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>Automatic email backup</div>
+        {mail && mail.configured ? (
+          <div style={{ fontSize: 12.5, color: COLORS.textDim, lineHeight: 1.6 }}>
+            Har raat 2 baje backup <b style={{ color: COLORS.text }}>{mail.to}</b> par jata hai (Itwar ko tasveeron ke saath).{" "}
+            {mail.lastOk ? <>Aakhri kamyab: <b style={{ color: COLORS.positive }}>{new Date(mail.lastOk.created_at).toLocaleString("en-GB")}</b>.</> : "Abhi tak koi nahi gaya."}
+            {mail.recent && mail.recent[0] && !mail.recent[0].ok && <div style={{ color: COLORS.negative }}>Aakhri koshish fail: {mail.recent[0].error}</div>}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              <button className="mn-btn" disabled={Boolean(busy)} onClick={() => emailNow(false)}>{busy === "mail" ? "Bhej raha hai..." : "Abhi backup email karein"}</button>
+              <button className="mn-btn-ghost" disabled={Boolean(busy)} onClick={() => emailNow(true)}>{busy === "mailfull" ? "..." : "Tasveeron ke saath email"}</button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ fontSize: 12.5, color: COLORS.textDim, lineHeight: 1.6 }}>
+            Abhi band hai. Railway ke Variables mein <b>RESEND_API_KEY</b> aur <b>BACKUP_EMAIL</b> daalein, phir redeploy karein.
+          </div>
+        )}
+      </div>
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button className="mn-btn" disabled={Boolean(busy)} onClick={() => take(true)}>

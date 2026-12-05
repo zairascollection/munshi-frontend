@@ -337,6 +337,12 @@ export async function holderSummary(name) {
 export async function backupStatus() {
   return request("/backup/status");
 }
+export async function backupEmailStatus() {
+  return request("/backup/email-status");
+}
+export async function sendBackupEmail({ full = false } = {}) {
+  return request("/backup/email", { method: "POST", body: { full } });
+}
 // Not using request(): this one is a file download, not JSON we parse.
 export async function downloadBackup({ includeImages = true } = {}) {
   const res = await fetch(`${BASE_URL}/backup/export${includeImages ? "" : "?images=0"}`, {
@@ -395,4 +401,17 @@ export async function trackOrder(order, phone) {
   try { data = await res.json(); } catch { /* empty */ }
   if (!res.ok) throw new Error((data && data.error) || "Lookup nahi ho saka");
   return data;
+}
+
+// --- Error reporting ---
+export async function getClientErrors() { return request("/errors"); }
+export async function clearClientErrors() { return request("/errors", { method: "DELETE" }); }
+// Fire-and-forget: reporting a crash must never cause another one.
+export function reportClientError(payload) {
+  try {
+    fetch(`${BASE_URL}/errors`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload), keepalive: true,
+    }).catch(() => {});
+  } catch { /* ignore */ }
 }
