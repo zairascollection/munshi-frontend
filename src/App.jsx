@@ -6,7 +6,7 @@ import {
   Landmark, ScanLine, LogOut, RefreshCw, Pencil, Undo2, Megaphone,
   Settings as SettingsIcon, CalendarDays, FileText, History as HistoryIcon,
   MessageCircle, Truck as TruckIcon, PackagePlus, Factory, Menu, ShieldAlert, Check, Bell,
-  PackageCheck, UserCheck, ChevronDown, Tag, Camera,
+  PackageCheck, UserCheck, ChevronDown, Tag, Camera, Gift, Send,
 } from "lucide-react";
 import ThemeToggle from "./ThemeToggle";
 import Login from "./Login";
@@ -40,6 +40,7 @@ import {
   pushStockToWebsite, API_BASE_URL,
   listPayments, addPayment, removePayment, undoReturn,
   listConsignments, getConsignment, createConsignment, settleConsignment, removeConsignment, listSellers,
+  getDailySummary, emailDailySummary, redeemPoints, undoAuditEntry,
   backupStatus, backupEmailStatus, sendBackupEmail, downloadBackup, restoreBackup,
   billItems, billMine, billCreate, getAttendance, setAttendance, setChangeReason,
   getClientErrors, clearClientErrors,
@@ -77,7 +78,7 @@ const amountDueOf = (o) => Math.max(0, Number(o.sell || 0) - Number(o.amountPaid
 
 // Bump this whenever a build goes out. It is shown in the sidebar so a
 // device running yesterday's app can be spotted in one look.
-const APP_BUILD = "2026-12-05b";
+const APP_BUILD = "2026-12-05c";
 if (typeof window !== "undefined") window.__MUNSHI_BUILD__ = APP_BUILD;
 
 const NAV = [
@@ -112,10 +113,12 @@ const NAV = [
 // Sidebar sections — with 15 screens a flat list is hard to scan, so the
 // nav is grouped by what you're actually trying to do.
 const NAV_SECTIONS = [
-  { title: "Daily kaam", ids: ["dashboard", "pos", "inventory", "labels", "orders", "returns", "customers", "dayclose", "insights"] },
-  { title: "Stock aana / jana", ids: ["purchases", "suppliers", "consignments", "supplierReturns"] },
-  { title: "Paisa", ids: ["profit", "monthly", "reports", "finance", "accounts", "expenses", "adspend"] },
-  { title: "Log & settings", ids: ["employees", "attendance", "affiliates", "team", "settings", "history"] },
+  { title: "Daily kaam", ids: ["dashboard", "pos", "inventory", "orders", "returns", "customers", "dayclose", "insights"] },
+  { title: "Stock aana / jana", ids: ["purchases", "consignments"] },
+  { title: "Paisa", ids: ["profit", "reports", "finance", "expenses"] },
+  { title: "Log & settings", ids: ["employees", "team", "settings", "history"] },
+  // Rarely-used screens are tucked away so the daily list stays short.
+  { title: "Zyada", collapsible: true, ids: ["labels", "suppliers", "supplierReturns", "monthly", "accounts", "adspend", "attendance", "affiliates"] },
 ];
 
 
@@ -499,7 +502,7 @@ export default function App() {
       )}
 
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 }}>
-        <TopBar tab={tab} role={role} isMobile={isMobile} onMenu={() => setNavOpen(true)} />
+        <TopBar tab={tab} role={role} isMobile={isMobile} onMenu={() => setNavOpen(true)} data={data} setTab={setTab} />
         <div className="mn-scroll mn-pad" style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: isMobile ? "16px 14px" : "24px 28px" }}>
           {tab === "dashboard" && <Dashboard data={data} metrics={metrics} setTab={setTab} role={role} notify={notify} settings={settings} setSettings={setSettings} />}
           {tab === "pos" && <POS data={data} update={update} notify={notify} user={user} role={role} prefill={posPrefill} onPrefillUsed={() => setPosPrefill(null)} />}
@@ -561,6 +564,7 @@ export default function App() {
 
 function Sidebar({ tab, setTab, metrics, role, user, onLogout, onSync, syncing, onChangePassword }) {
   const alerts = metrics.lowStock.length;
+  const [moreOpen, setMoreOpen] = useState(false);
   const visibleNav = NAV.filter((n) => !n.ownerOnly || role === "owner" || (n.managerOk && role === "manager"));
   return (
     <div style={{ width: 208, background: COLORS.surface, borderRight: `1px solid ${COLORS.border}`, padding: "20px 14px", display: "flex", flexDirection: "column", overflowY: "auto", minHeight: 0, flexShrink: 0, paddingBottom: "calc(20px + env(safe-area-inset-bottom))" }}>
@@ -597,12 +601,23 @@ function Sidebar({ tab, setTab, metrics, role, user, onLogout, onSync, syncing, 
         {NAV_SECTIONS.map((section) => {
           const items = section.ids.map((id) => visibleNav.find((n) => n.id === id)).filter(Boolean);
           if (items.length === 0) return null;
+          const open = !section.collapsible || moreOpen || items.some((n) => n.id === tab);
           return (
             <Fragment key={section.title}>
-              <div style={{ fontSize: 10, letterSpacing: "0.06em", textTransform: "uppercase", color: COLORS.textFaint, padding: "12px 10px 5px" }}>
-                {section.title}
-              </div>
-              {items.map((n) => {
+              {section.collapsible ? (
+                <button
+                  onClick={() => setMoreOpen((v) => !v)}
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "none", border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 10, letterSpacing: "0.06em", textTransform: "uppercase", color: COLORS.textDim, padding: "12px 10px 5px", width: "100%" }}
+                >
+                  <span>{section.title} ({items.length})</span>
+                  <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+                </button>
+              ) : (
+                <div style={{ fontSize: 10, letterSpacing: "0.06em", textTransform: "uppercase", color: COLORS.textFaint, padding: "12px 10px 5px" }}>
+                  {section.title}
+                </div>
+              )}
+              {open && items.map((n) => {
                 const Icon = n.icon;
                 const active = tab === n.id;
                 const showAlert = n.id === "inventory" && alerts > 0;
@@ -663,7 +678,13 @@ function BuildInfo({ role }) {
   );
 }
 
-function TopBar({ tab, role, isMobile, onMenu }) {
+function TopBar({ tab, role, isMobile, onMenu, data, setTab }) {
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearching(true); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const label = NAV.find((n) => n.id === tab)?.label || "";
   const date = new Date().toLocaleDateString("en-GB", isMobile
     ? { day: "numeric", month: "short" }
@@ -679,7 +700,78 @@ function TopBar({ tab, role, isMobile, onMenu }) {
         <h2 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: isMobile ? 16 : 19, fontWeight: 600, margin: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</h2>
         <Badge text={role === "owner" ? "Owner view" : role === "manager" ? "Manager view" : "Staff view"} tone={role === "owner" ? "accent" : "info"} />
       </div>
-      <span style={{ fontSize: 12.5, color: COLORS.textFaint, whiteSpace: "nowrap" }}>{date}</span>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <button className="mn-btn-ghost" onClick={() => setSearching(true)} style={{ fontSize: 12, padding: "6px 10px" }} aria-label="Search">
+          <Search size={14} /> {!isMobile && "Dhoondein"}
+        </button>
+        <span style={{ fontSize: 12.5, color: COLORS.textFaint, whiteSpace: "nowrap" }}>{date}</span>
+      </div>
+      {searching && <GlobalSearch data={data} onClose={() => setSearching(false)} onGo={(t) => { setSearching(false); setTab(t); }} />}
+    </div>
+  );
+}
+
+// One search box for everything: type a name, phone, order number or item
+// and see matching orders, customers and stock together.
+function GlobalSearch({ data, onClose, onGo }) {
+  const [q, setQ] = useState("");
+  const term = q.trim().toLowerCase();
+  const digits = term.replace(/[^0-9]/g, "");
+  const results = useMemo(() => {
+    if (term.length < 2) return null;
+    const orders = (data.orders || []).filter((o) =>
+      `${o.orderNo || ""} ${o.customer || ""} ${o.product || ""}`.toLowerCase().includes(term) ||
+      (digits.length >= 4 && String(o.phone || "").replace(/[^0-9]/g, "").includes(digits))
+    ).slice(0, 8);
+    const seen = new Map();
+    (data.orders || []).forEach((o) => {
+      const key = String(o.phone || "").replace(/[^0-9]/g, "").slice(-10) || String(o.customer || "").toLowerCase();
+      if (!key || seen.has(key)) return;
+      const hit = String(o.customer || "").toLowerCase().includes(term) || (digits.length >= 4 && key.includes(digits));
+      if (hit) seen.set(key, { name: o.customer, phone: o.phone });
+    });
+    const items = (data.inventory || []).filter((i) => `${i.name || ""} ${i.sku || ""}`.toLowerCase().includes(term)).slice(0, 8);
+    return { orders, customers: [...seen.values()].slice(0, 6), items };
+  }, [term, digits, data.orders, data.inventory]);
+
+  const group = (title, tabId, rows, render) => rows.length > 0 && (
+    <div style={{ marginTop: 12 }}>
+      <div style={{ fontSize: 10.5, letterSpacing: "0.06em", textTransform: "uppercase", color: COLORS.textFaint, marginBottom: 4 }}>{title}</div>
+      {rows.map((r, i) => (
+        <button key={i} onClick={() => onGo(tabId)} style={{ display: "block", width: "100%", textAlign: "left", background: "transparent", border: "none", borderBottom: `1px solid ${COLORS.borderSoft}`, padding: "8px 4px", cursor: "pointer", color: COLORS.text, fontFamily: "inherit", fontSize: 13 }}>
+          {render(r)}
+        </button>
+      ))}
+    </div>
+  );
+
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "var(--mn-overlay)", zIndex: 60, display: "flex", justifyContent: "center", alignItems: "flex-start", padding: "8vh 14px 0" }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 560, maxHeight: "80dvh", overflowY: "auto", background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <Search size={16} color={COLORS.textFaint} />
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && onClose()}
+            placeholder="Naam, phone, order number ya item..." style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: COLORS.text, fontSize: 15, fontFamily: "inherit" }} />
+          <button onClick={onClose} aria-label="Band karein" style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><X size={16} /></button>
+        </div>
+        {!results ? (
+          <div style={{ fontSize: 12.5, color: COLORS.textFaint, marginTop: 14 }}>Kam az kam 2 harf likhein. (Ctrl+K se kahin se bhi khul jata hai)</div>
+        ) : results.orders.length + results.customers.length + results.items.length === 0 ? (
+          <div style={{ fontSize: 12.5, color: COLORS.textFaint, marginTop: 14 }}>Kuch nahi mila.</div>
+        ) : (
+          <>
+            {group("Orders", "orders", results.orders, (o) => (
+              <span><b>{o.orderNo}</b> · {o.customer} <span style={{ color: COLORS.textFaint }}>· {o.product || "—"} · {fmt(o.sell)} · {o.status}</span></span>
+            ))}
+            {group("Customers", "customers", results.customers, (c) => (
+              <span><b>{c.name}</b> <span style={{ color: COLORS.textFaint }}>· {c.phone || "—"}</span></span>
+            ))}
+            {group("Stock", "inventory", results.items, (i) => (
+              <span><b>{i.name}</b> <span style={{ color: COLORS.textFaint }}>· {i.sku || "—"} · {i.quantity} bacha</span></span>
+            ))}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -765,6 +857,7 @@ function Dashboard({ data, metrics, setTab, role, notify, settings = {}, setSett
       </div>
 
       {isOwner && <BackupReminder onGo={() => setTab("settings")} />}
+      {isManagerOrAbove && <DailySummaryCard role={role} notify={notify} />}
       <TargetBar orders={data.orders} settings={settings} role={role} notify={notify} onSaved={(n) => setSettings((s) => ({ ...s, monthly_target: n }))} />
 
       <div className="mn-grid-2" style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 16 }}>
@@ -2248,6 +2341,19 @@ function Customers({ orders, notify, role }) {
   const rows = ledger?.customers || [];
   const filtered = rows.filter((c) => `${c.name || ""} ${c.phone || ""} ${c.city || ""}`.toLowerCase().includes(q.toLowerCase()));
   const riskyCount = rows.filter((c) => c.risky).length;
+  // VIP: 3 or more kept orders, or Rs 30,000+ of purchases. Points: 1 per Rs 100.
+  const isVip = (c) => !c.risky && !c.cod_blocked && ((c.orders - c.returned) >= 3 || c.lifetime_value >= 30000);
+  const pointsLeft = (c) => Math.max(0, (c.points_earned || 0) - (c.points_redeemed || 0));
+  const vipCount = rows.filter(isVip).length;
+  const redeem = async (c) => {
+    const left = pointsLeft(c);
+    const raw = window.prompt(`${c.name || c.phone} ke paas ${left} points hain (1 point = Rs 1 discount).\nKitne points kharch karne hain?`, String(left));
+    if (raw === null) return;
+    const pts = Math.floor(Number(raw));
+    if (!pts || pts <= 0) return notify("Points sahi likhein");
+    try { await redeemPoints(c.phone, pts); notify(`${pts} points kharch hue — bill par Rs ${pts} kam karein`); load(); }
+    catch (err) { notify(err.message); }
+  };
   const blockedCount = rows.filter((c) => c.cod_blocked).length;
   const historyFor = (phoneKey) =>
     orders.filter((o) => String(o.phone || "").replace(/[^0-9]/g, "").slice(-10) === phoneKey);
@@ -2268,6 +2374,7 @@ function Customers({ orders, notify, role }) {
         <StatCard label="Customers" value={rows.length} sub="Phone number ke hisaab se" />
         <StatCard label="Risky customers" value={riskyCount} sub={`${ledger.threshold}+ returns wale`} tone={riskyCount ? "negative" : undefined} />
         <StatCard label="COD blocked" value={blockedCount} sub="Sirf advance par bhejein" tone={blockedCount ? "negative" : undefined} />
+        <StatCard label="VIP customers" value={vipCount} sub="3+ orders ya Rs 30,000+" tone={vipCount ? "positive" : undefined} />
       </div>
 
       {editing && (
@@ -2284,7 +2391,7 @@ function Customers({ orders, notify, role }) {
           <div className="mn-tablewrap"><table className="mn-table">
             <thead><tr>
               <th>Customer</th><th>Phone</th><th>City</th><th>Orders</th><th>Returns</th>
-              <th>Lifetime value</th><th>Baqaya</th>{isManagerOrAbove && <th>Return cost</th>}<th>Last order</th><th></th>
+              <th>Lifetime value</th><th>Points</th><th>Baqaya</th>{isManagerOrAbove && <th>Return cost</th>}<th>Last order</th><th></th>
             </tr></thead>
             <tbody>
               {filtered.map((c) => (
@@ -2294,6 +2401,7 @@ function Customers({ orders, notify, role }) {
                       {c.name || "—"}
                       {c.cod_blocked && <span style={{ marginLeft: 6 }}><Badge text="COD blocked" tone="negative" /></span>}
                       {!c.cod_blocked && c.risky && <span style={{ marginLeft: 6 }}><Badge text="Risky" tone="negative" /></span>}
+                      {isVip(c) && <span style={{ marginLeft: 6 }}><Badge text="VIP" tone="positive" /></span>}
                       {c.notes && <div style={{ fontSize: 11, color: COLORS.textFaint, marginTop: 3 }}>{c.notes}</div>}
                     </td>
                     <td style={{ color: COLORS.textDim }}>{c.phone || "—"}</td>
@@ -2303,11 +2411,17 @@ function Customers({ orders, notify, role }) {
                       {c.returned || "—"}{c.returned ? ` (${c.returnRate}%)` : ""}
                     </td>
                     <td className="mn-num">{fmt(c.lifetime_value)}</td>
+                    <td className="mn-num" style={{ color: pointsLeft(c) > 0 ? COLORS.accent : COLORS.textFaint }}>{pointsLeft(c) || "—"}</td>
                     <td className="mn-num" style={{ color: c.outstanding > 0 ? COLORS.negative : COLORS.textFaint }}>{c.outstanding > 0 ? fmt(c.outstanding) : "—"}</td>
                     {isManagerOrAbove && <td className="mn-num" style={{ color: COLORS.textDim }}>{c.return_cost ? fmt(c.return_cost) : "—"}</td>}
                     <td style={{ color: COLORS.textFaint, fontSize: 12 }}>{c.last_order}</td>
                     <td>
                       <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                        {isManagerOrAbove && pointsLeft(c) > 0 && (
+                          <button className="mn-btn-ghost" style={{ fontSize: 11, padding: "4px 8px", color: COLORS.accent }} onClick={() => redeem(c)}>
+                            <Gift size={11} /> Points
+                          </button>
+                        )}
                         <button className="mn-btn-ghost" style={{ fontSize: 11, padding: "4px 8px" }} onClick={() => setEditing(c)}>
                           <Pencil size={11} /> Note
                         </button>
@@ -2322,7 +2436,7 @@ function Customers({ orders, notify, role }) {
                   </tr>
                   {expanded === c.phone_key && (
                     <tr>
-                      <td colSpan={isManagerOrAbove ? 10 : 9} style={{ background: COLORS.surface2, padding: 12 }}>
+                      <td colSpan={isManagerOrAbove ? 11 : 10} style={{ background: COLORS.surface2, padding: 12 }}>
                         {historyFor(c.phone_key).length === 0 ? (
                           <span style={{ fontSize: 12, color: COLORS.textFaint }}>Is number par koi order nahi mila.</span>
                         ) : historyFor(c.phone_key).map((o) => (
@@ -2342,6 +2456,67 @@ function Customers({ orders, notify, role }) {
           </table></div>
         )}
       </Panel>
+
+      {isManagerOrAbove && <Broadcast rows={rows} isVip={isVip} />}
+    </div>
+  );
+}
+
+// Naye collection / sale ka message apne purane customers ko — ek ek karke,
+// WhatsApp khud khulta hai aur aap "Send" dabate hain. Koi automatic
+// bulk-send nahi, is liye number block hone ka khatra kam rehta hai.
+function Broadcast({ rows, isVip }) {
+  const [open, setOpen] = useState(false);
+  const [segment, setSegment] = useState("vip");
+  const [text, setText] = useState("Assalam o Alaikum {naam}! Zaira's Collection mein naya collection aa gaya hai. Dekhne ke liye reply karein. Shukriya!");
+  const [sent, setSent] = useState({});
+  const [limit, setLimit] = useState(20);
+  const daysAgo = (c) => (c.last_order ? (Date.now() - new Date(c.last_order).getTime()) / 86400000 : 9999);
+  const SEGMENTS = {
+    vip: ["VIP customers", (c) => isVip(c)],
+    lapsed30: ["30+ din se nahi aaye", (c) => daysAgo(c) >= 30 && !c.risky && !c.cod_blocked],
+    lapsed90: ["90+ din se nahi aaye", (c) => daysAgo(c) >= 90 && !c.risky && !c.cod_blocked],
+    all: ["Sab (risky aur blocked chhor kar)", (c) => !c.risky && !c.cod_blocked],
+  };
+  const list = rows.filter((c) => c.phone && SEGMENTS[segment][1](c));
+  const msg = (c) => text.replace(/\{naam\}/g, String(c.name || "").split(" ")[0] || "");
+  const sentCount = list.filter((c) => sent[c.phone_key]).length;
+  return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 9, padding: 18 }}>
+      <button onClick={() => setOpen((v) => !v)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", background: "none", border: "none", cursor: "pointer", color: COLORS.text, fontFamily: "inherit", padding: 0 }}>
+        <span style={{ fontWeight: 700, fontSize: 14 }}><Send size={14} style={{ verticalAlign: -2, marginRight: 6 }} />Customers ko message bhejein</span>
+        <ChevronDown size={16} style={{ transform: open ? "rotate(180deg)" : "none" }} />
+      </button>
+      {open && (
+        <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {Object.entries(SEGMENTS).map(([key, [label]]) => (
+              <button key={key} className={segment === key ? "mn-btn" : "mn-btn-ghost"} style={{ fontSize: 12, padding: "5px 10px" }} onClick={() => { setSegment(key); setLimit(20); }}>{label}</button>
+            ))}
+          </div>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3}
+            style={{ width: "100%", background: COLORS.surface2, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 10, fontFamily: "inherit", fontSize: 13, resize: "vertical", boxSizing: "border-box" }} />
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>
+            {"{naam}"} ki jagah customer ka pehla naam lag jata hai. {list.length} customers · {sentCount} ko bhej diya.
+            Din mein 20-30 se zyada na bhejein, warna WhatsApp aap ka number block kar sakta hai.
+          </div>
+          {list.length === 0 ? <EmptyRow text="Is group mein koi customer nahi." /> : (
+            <div>
+              {list.slice(0, limit).map((c) => (
+                <div key={c.phone_key} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 0", borderBottom: `1px solid ${COLORS.borderSoft}`, opacity: sent[c.phone_key] ? 0.5 : 1 }}>
+                  <div style={{ flex: 1, minWidth: 0, fontSize: 13 }}>{c.name || "—"} <span style={{ color: COLORS.textFaint, fontSize: 11.5 }}>· {c.phone}</span></div>
+                  <a href={waLink(c.phone, msg(c))} target="_blank" rel="noreferrer" className="mn-btn-ghost"
+                    onClick={() => setSent((m) => ({ ...m, [c.phone_key]: true }))}
+                    style={{ fontSize: 11, padding: "4px 8px", textDecoration: "none" }}>
+                    {sent[c.phone_key] ? <><Check size={12} /> Bheja</> : <><MessageCircle size={12} /> Bhejein</>}
+                  </a>
+                </div>
+              ))}
+              {list.length > limit && <button className="mn-btn-ghost" style={{ marginTop: 10, fontSize: 12 }} onClick={() => setLimit((n) => n + 20)}>Aur dikhayein ({list.length - limit})</button>}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -2402,6 +2577,12 @@ const ACTION_STYLE = {
 
 function AuditLogPanel({ notify }) {
   const [entries, setEntries] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const undo = async (e) => {
+    if (!window.confirm(`Ye tabdeeli wapis karein?\n${e.record_label || ""}: ${e.field}\n"${e.new_value || "khali"}" → "${e.old_value || "khali"}"`)) return;
+    try { await undoAuditEntry(e.id); notify("Purani value wapis aa gayi — page refresh karein"); setReloadKey((k) => k + 1); }
+    catch (err) { notify(err.message); }
+  };
   const [people, setPeople] = useState([]);
   const [resourceFilter, setResourceFilter] = useState("");
   const [personFilter, setPersonFilter] = useState("");
@@ -2418,7 +2599,7 @@ function AuditLogPanel({ notify }) {
       .then((rows) => { if (!cancelled) setEntries(rows); })
       .catch((err) => { if (!cancelled) notify(`Couldn't load history: ${err.message}`); });
     return () => { cancelled = true; };
-  }, [resourceFilter, personFilter, actionFilter]);
+  }, [resourceFilter, personFilter, actionFilter, reloadKey]);
 
   // Loaded once — the list of people rarely changes and the filter should
   // not flicker every time the feed reloads.
@@ -2492,12 +2673,12 @@ function AuditLogPanel({ notify }) {
         <EmptyRow text="Is filter par koi change record nahi hui." />
       ) : (
         <div className="mn-tablewrap"><table className="mn-table">
-          <thead><tr><th>When</th><th>Record</th><th>What</th><th>Old value</th><th>New value</th><th>Changed by</th></tr></thead>
+          <thead><tr><th>When</th><th>Record</th><th>What</th><th>Old value</th><th>New value</th><th>Changed by</th><th></th></tr></thead>
           <tbody>
             {grouped.map((group) => (
               <Fragment key={group.day}>
                 <tr className="mn-day-header">
-                  <td colSpan={6} style={{
+                  <td colSpan={7} style={{
                     background: COLORS.accentDim,
                     color: COLORS.accent, fontWeight: 700, fontSize: 12.5,
                     padding: "7px 10px", borderTop: `1px solid ${COLORS.border}`,
@@ -2542,6 +2723,11 @@ function AuditLogPanel({ notify }) {
                         </>
                       )}
                       <td style={{ color: COLORS.textFaint, fontSize: 12 }}>{e.changed_by}</td>
+                      <td>
+                        {!action && e.field !== "Undo" && ["inventory", "orders", "employees", "affiliates", "accounts", "ad_spend", "expenses", "suppliers"].includes(e.resource) && (
+                          <button className="mn-btn-ghost" style={{ fontSize: 11, padding: "3px 8px" }} onClick={() => undo(e)}><Undo2 size={11} /> Undo</button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -3557,6 +3743,55 @@ function BackupReminder({ onGo }) {
     <b>Backup lene ka waqt.</b>{" "}
     <span style={{ color: COLORS.textDim }}>{age === null ? "Is device se abhi tak koi backup nahi liya gaya." : `Aakhri backup ${age} din pehle liya tha.`} Hafte mein ek baar zaroor lein.</span>
   </>);
+}
+
+// Aaj ka khulasa — today in a few lines, shareable on WhatsApp, and
+// e-mailed to the owner at 9 pm by the server.
+function DailySummaryCard({ role, notify }) {
+  const [s, setS] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => getDailySummary().then(setS).catch(() => setS(null));
+  useEffect(() => { load(); }, []);
+  if (!s) return null;
+  const send = async () => {
+    setBusy(true);
+    try { const r = await emailDailySummary(); notify(`Khulasa email ho gaya (${r.to})`); }
+    catch (err) { notify(`Email nahi gayi: ${err.message}`); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "14px 18px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>Aaj ka khulasa</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 10px" }} onClick={load}><RefreshCw size={12} /> Naya</button>
+          <a className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 10px", textDecoration: "none" }} target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(s.text)}`}><MessageCircle size={12} /> WhatsApp</a>
+          {role === "owner" && <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 10px" }} disabled={busy} onClick={send}><Send size={12} /> {busy ? "..." : "Email"}</button>}
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px,1fr))", gap: 10 }}>
+        {[
+          ["Orders", s.orders],
+          ["Sale", fmt(s.sales)],
+          ["Munafa (kaagaz par)", fmt(s.profit)],
+          ["Wapis aaye", s.returnsToday],
+          ["Pending parcels", s.openOrders],
+          ["Udhaar baqi", fmt(s.udhaar)],
+        ].map(([label, value]) => (
+          <div key={label} style={{ background: COLORS.surface2, borderRadius: 9, padding: "8px 10px" }}>
+            <div style={{ fontSize: 11, color: COLORS.textFaint }}>{label}</div>
+            <div className="mn-num" style={{ fontSize: 15, fontWeight: 600 }}>{value}</div>
+          </div>
+        ))}
+      </div>
+      {s.lowStock.length > 0 && (
+        <div style={{ fontSize: 12, color: COLORS.negative, marginTop: 10 }}>
+          Stock kam: {s.lowStock.slice(0, 5).map((i) => `${i.name} (${i.quantity})`).join(", ")}{s.lowStock.length > 5 ? ` +${s.lowStock.length - 5} aur` : ""}
+        </div>
+      )}
+      <div style={{ fontSize: 11, color: COLORS.textFaint, marginTop: 8 }}>Har raat 9 baje ye email par bhi aata hai (agar email backup set hai).</div>
+    </div>
+  );
 }
 
 function RowLine({ label, value, bold, negative }) {

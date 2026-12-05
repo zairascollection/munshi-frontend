@@ -415,3 +415,17 @@ export function reportClientError(payload) {
     }).catch(() => {});
   } catch { /* ignore */ }
 }
+
+// --- Daily summary, loyalty, undo ---
+export async function getDailySummary() {
+  return request("/summary/daily");
+}
+export async function emailDailySummary() {
+  return request("/summary/send", { method: "POST", body: {} });
+}
+export async function redeemPoints(phone, points) {
+  return request(`/customers/${encodeURIComponent(phone)}/redeem`, { method: "POST", body: { points } });
+}
+export async function undoAuditEntry(id) {
+  return request(`/audit-log/${encodeURIComponent(id)}/undo`, { method: "POST", body: {} });
+}
