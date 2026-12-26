@@ -14,7 +14,7 @@ const seen = new Map();
 let sent = 0;
 function report(message, stack) {
   const msg = String(message || "").slice(0, 300);
-  if (!msg || /ResizeObserver|Script error/i.test(msg)) return;
+  if (!msg || /ResizeObserver|Script error|M_ID/i.test(msg)) return;
   const now = Date.now();
   if (now - (seen.get(msg) || 0) < 60000 || sent >= 8) return;
   seen.set(msg, now); sent += 1;
@@ -22,7 +22,12 @@ function report(message, stack) {
   try { user = localStorage.getItem("munshi-user-label") || ""; } catch { /* ignore */ }
   reportClientError({ message: msg, stack, page: window.location.pathname + window.location.search, user, build: window.__MUNSHI_BUILD__ || "" });
 }
-window.addEventListener("error", (e) => report(e.message, e.error && e.error.stack));
+// Errors thrown by a browser extension or another site's injected script
+// are not ours and cannot be fixed here — only report what comes from this app.
+const isForeign = (e) => {
+  try { return Boolean(e.filename) && !String(e.filename).startsWith(window.location.origin); } catch { return false; }
+};
+window.addEventListener("error", (e) => { if (!isForeign(e)) report(e.message, e.error && e.error.stack); });
 window.addEventListener("unhandledrejection", (e) => report(e.reason && (e.reason.message || e.reason), e.reason && e.reason.stack));
 
 // If a screen throws while rendering, show a plain message instead of a
@@ -38,7 +43,7 @@ class Boundary extends React.Component {
         <div>
           <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Kuch ghalat ho gaya</div>
           <div style={{ fontSize: 13.5, color: "var(--mn-textDim)", marginBottom: 16 }}>Ye ghalti owner ko khud bata di gayi hai. Page dobara kholein.</div>
-          <button onClick={() => window.location.reload()} style={{ background: "var(--mn-accent)", color: "#241804", border: "none", padding: "11px 20px", borderRadius: 10, fontSize: 15, fontWeight: 700, cursor: "pointer" }}>Dobara kholein</button>
+          <button onClick={() => window.location.reload()} style={{ background: "var(--mn-accent)", color: "var(--mn-onAccent)", border: "none", padding: "11px 20px", borderRadius: 10, fontSize: 15, fontWeight: 700, cursor: "pointer" }}>Dobara kholein</button>
         </div>
       </div>
     );

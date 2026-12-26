@@ -63,7 +63,7 @@ export default function Login({ onLoggedIn }) {
 
         <button
           type="submit" disabled={loading}
-          style={{ width: "100%", background: COLORS.accent, color: "#241804", border: "none", padding: "10px 14px", borderRadius: 6, fontSize: 13.5, fontWeight: 600, cursor: loading ? "default" : "pointer", opacity: loading ? 0.7 : 1 }}
+          style={{ width: "100%", background: COLORS.accent, color: COLORS.onAccent, border: "none", padding: "10px 14px", borderRadius: 6, fontSize: 13.5, fontWeight: 600, cursor: loading ? "default" : "pointer", opacity: loading ? 0.7 : 1 }}
         >
           {loading ? "Signing in..." : "Sign in"}
         </button>

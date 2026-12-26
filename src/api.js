@@ -377,11 +377,41 @@ export async function removeSupplierReturn(id) {
 
 // The supplier's own paper bill, attached to a purchase order so the
 // app's total can be checked against what the wholesaler charged.
-export async function savePurchaseBill(id, { billImage, billAmount }) {
+export async function savePurchaseBill(id, { billImage, billAmount, billQty }) {
   return request(`/purchases/${id}/bill`, {
     method: "PUT",
-    body: { bill_image: billImage, bill_amount: billAmount },
+    body: { bill_image: billImage, bill_amount: billAmount, bill_qty: billQty },
   });
+}
+export async function saveSupplierReturnBill(id, { billImage, billAmount, billQty }) {
+  return request(`/supplier-returns/${id}/bill`, {
+    method: "PUT",
+    body: { bill_image: billImage, bill_amount: billAmount, bill_qty: billQty },
+  });
+}
+export async function applyReturnStock(id, lines) {
+  return request(`/supplier-returns/${id}/apply-stock`, { method: "POST", body: { lines } });
+}
+
+// --- Daily reports & WhatsApp message formats ---
+export async function getDailyReport(day) {
+  return request(`/daily-reports${day ? `?day=${day}` : ""}`);
+}
+export async function getMyReports() {
+  return request("/daily-reports/mine");
+}
+export async function saveDailyReport(body) {
+  return request("/daily-reports", { method: "PUT", body });
+}
+export async function getPerformance(from, to) {
+  const q = [from && `from=${from}`, to && `to=${to}`].filter(Boolean).join("&");
+  return request(`/daily-reports/performance${q ? `?${q}` : ""}`);
+}
+export async function getWaTemplates() {
+  return request("/wa-templates");
+}
+export async function saveWaTemplates(templates) {
+  return request("/wa-templates", { method: "PUT", body: { templates } });
 }
 
 

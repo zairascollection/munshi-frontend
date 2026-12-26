@@ -32,7 +32,8 @@ import {
   api, getToken, setToken, me, syncWooCommerce, createUser, listUsers, removeUser,
   changePassword, sendLowStockAlert, getAuditLog, getAuditPeople, getVersion, setOrderItems,
   listSupplierReturns, getSupplierReturn, createSupplierReturn, updateSupplierReturn, removeSupplierReturn,
-  savePurchaseBill,
+  savePurchaseBill, saveSupplierReturnBill, applyReturnStock,
+  getDailyReport, getMyReports, saveDailyReport, getPerformance, getWaTemplates, saveWaTemplates,
   returnOrder, getSettings, saveSettings, getAnalytics, getMonthlySheet, getSavedSheets,
   listCustomers, customerRisk, saveCustomer,
   listPurchases, getPurchase, createPurchase, receivePurchase, removePurchase,
@@ -78,7 +79,7 @@ const amountDueOf = (o) => Math.max(0, Number(o.sell || 0) - Number(o.amountPaid
 
 // Bump this whenever a build goes out. It is shown in the sidebar so a
 // device running yesterday's app can be spotted in one look.
-const APP_BUILD = "2026-12-05c";
+const APP_BUILD = "2026-12-26a";
 if (typeof window !== "undefined") window.__MUNSHI_BUILD__ = APP_BUILD;
 
 const NAV = [
@@ -89,11 +90,13 @@ const NAV = [
   { id: "customers", label: "Customers", icon: BookUser, ownerOnly: false },
   { id: "employees", label: "Employees", icon: Users, ownerOnly: false },
   { id: "returns", label: "Returns", icon: Undo2, ownerOnly: false },
+  { id: "daily", label: "Daily report", icon: FileText, ownerOnly: false },
   { id: "dayclose", label: "Day close", icon: CalendarDays, ownerOnly: true, managerOk: true },
   { id: "labels", label: "Barcode labels", icon: Tag, ownerOnly: false },
   { id: "insights", label: "Insights", icon: TrendingUp, ownerOnly: true, managerOk: true },
   { id: "attendance", label: "Attendance", icon: UserCheck, ownerOnly: true, managerOk: true },
   { id: "consignments", label: "Stock diya hua", icon: PackageCheck, ownerOnly: false },
+  { id: "billsview", label: "Bills & analysis", icon: Receipt, ownerOnly: true, managerOk: true },
   { id: "supplierReturns", label: "Wholesaler ko wapis", icon: Undo2, ownerOnly: true, managerOk: true },
   { id: "reports", label: "Reports", icon: BarChart3, ownerOnly: false },
   { id: "profit", label: "Profit tracker", icon: TrendingUp, ownerOnly: true, managerOk: true },
@@ -112,13 +115,16 @@ const NAV = [
 
 // Sidebar sections — with 15 screens a flat list is hard to scan, so the
 // nav is grouped by what you're actually trying to do.
+// Couriers offered when booking a parcel. A different one can still be typed.
+const COURIERS = ["TCS", "Leopards", "PostEx", "M&P (Muhammadi)", "Trax", "BlueEx", "Call Courier", "Daewoo Express", "Pakistan Post", "Rider (apna)", "Self delivery / Haath se", "Other"];
+
 const NAV_SECTIONS = [
-  { title: "Daily kaam", ids: ["dashboard", "pos", "inventory", "orders", "returns", "customers", "dayclose", "insights"] },
-  { title: "Stock aana / jana", ids: ["purchases", "consignments"] },
+  { title: "Daily kaam", ids: ["pos", "inventory", "orders", "returns", "customers", "daily", "dayclose", "insights"] },
+  { title: "Stock aana / jana", ids: ["purchases", "billsview", "consignments"] },
   { title: "Paisa", ids: ["profit", "reports", "finance", "expenses"] },
   { title: "Log & settings", ids: ["employees", "team", "settings", "history"] },
   // Rarely-used screens are tucked away so the daily list stays short.
-  { title: "Zyada", collapsible: true, ids: ["labels", "suppliers", "supplierReturns", "monthly", "accounts", "adspend", "attendance", "affiliates"] },
+  { title: "Zyada", ids: ["labels", "suppliers", "supplierReturns", "monthly", "accounts", "adspend", "attendance", "affiliates"] },
 ];
 
 
@@ -201,6 +207,12 @@ export default function App() {
   // Inventory and orders drive the dashboard, POS and the first few tabs.
   // Everything else can arrive a moment later without anyone noticing.
   const PRIMARY_KEYS = ["inventory", "orders"];
+
+  const [, setWaTick] = useState(0);
+  useEffect(() => {
+    if (!user) return;
+    getWaTemplates().then((r) => { setWaTemplates(r.templates); setWaTick((n) => n + 1); }).catch(() => {});
+  }, [user]);
 
   const loadAll = useCallback(async (role) => {
     const keys = ALL_KEYS.filter((k) => role === "owner" || (role === "manager" && !OWNER_ONLY_KEYS.has(k)) || (!OWNER_ONLY_KEYS.has(k) && !MANAGER_OK_KEYS.has(k)));
@@ -426,7 +438,7 @@ export default function App() {
         }
         .mn-input:focus { outline: none; border-color: ${COLORS.accent}; box-shadow: 0 0 0 3px ${COLORS.accentDim}; }
         .mn-btn {
-          display: inline-flex; align-items: center; gap: 6px; background: ${COLORS.accent}; color: #241804;
+          display: inline-flex; align-items: center; gap: 6px; background: ${COLORS.accent}; color: ${COLORS.onAccent};
           border: none; padding: 9px 15px; border-radius: 9px; font-size: 13px; font-weight: 600; cursor: pointer;
           font-family: inherit; transition: filter 0.15s ease, transform 0.1s ease;
           box-shadow: 0 1px 2px rgba(0,0,0,0.25);
@@ -509,6 +521,8 @@ export default function App() {
           {tab === "inventory" && <Inventory items={data.inventory} update={(fn) => update("inventory", fn)} notify={notify} role={role} />}
           {tab === "orders" && <Orders orders={data.orders} inventory={data.inventory} accounts={data.accounts || []} update={(fn) => update("orders", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} user={user} settings={settings} reload={() => loadAll(role)} onExchange={(o) => { setPosPrefill({ customer: o.customer, phone: o.phone, city: o.city }); setTab("pos"); }} />}
           {tab === "returns" && <Returns orders={data.orders} notify={notify} role={role} settings={settings} reload={() => loadAll(role)} />}
+          {tab === "daily" && <DailyReports user={user} role={role} notify={notify} />}
+          {tab === "billsview" && (role === "owner" || role === "manager") && <BillsAnalysis notify={notify} />}
           {tab === "consignments" && <Consignments inventory={data.inventory} affiliates={data.affiliates || []} orders={data.orders} notify={notify} role={role} reload={() => loadAll(role)} />}
           {tab === "customers" && <Customers orders={data.orders} notify={notify} role={role} />}
           {tab === "employees" && <Employees employees={data.employees} accounts={data.accounts || []} update={(fn) => update("employees", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} />}
@@ -528,7 +542,7 @@ export default function App() {
           {tab === "expenses" && (role === "owner" || role === "manager") && <Expenses expenses={data.expenses || []} accounts={data.accounts || []} update={(fn) => update("expenses", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} />}
           {tab === "affiliates" && (role === "owner" || role === "manager") && <Affiliates affiliates={data.affiliates} accounts={data.accounts || []} update={(fn) => update("affiliates", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} />}
           {tab === "team" && role === "owner" && <Team notify={notify} currentUserId={user.id} />}
-          {tab === "settings" && (role === "owner" || role === "manager") && <CostSettings settings={settings} onSaved={setSettings} notify={notify} />}
+          {tab === "settings" && (role === "owner" || role === "manager") && <><CostSettings settings={settings} onSaved={setSettings} notify={notify} /><WaTemplatesEditor notify={notify} /></>}
           {tab === "history" && role === "owner" && <><AuditLogPanel notify={notify} /><ErrorsPanel notify={notify} /></>}
         </div>
         {isMobile && (
@@ -564,7 +578,42 @@ export default function App() {
 
 function Sidebar({ tab, setTab, metrics, role, user, onLogout, onSync, syncing, onChangePassword }) {
   const alerts = metrics.lowStock.length;
-  const [moreOpen, setMoreOpen] = useState(false);
+  // Each heading is a dropdown. The one holding the open screen is always
+  // shown; the rest remember whether they were left open.
+  const [openSecs, setOpenSecs] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("munshi-nav-open") || "null") || { "Daily kaam": true }; } catch { return { "Daily kaam": true }; }
+  });
+  const toggleSec = (title) => setOpenSecs((m) => {
+    const next = { ...m, [title]: !m[title] };
+    try { localStorage.setItem("munshi-nav-open", JSON.stringify(next)); } catch { /* storage blocked */ }
+    return next;
+  });
+  const renderNavItem = (n) => {
+    const Icon = n.icon;
+    const active = tab === n.id;
+    const showAlert = n.id === "inventory" && alerts > 0;
+    return (
+      <button
+        key={n.id}
+        onClick={() => setTab(n.id)}
+        style={{
+          display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 7,
+          background: active ? COLORS.surface2 : "transparent",
+          border: "none", cursor: "pointer", textAlign: "left", width: "100%",
+          color: active ? COLORS.text : COLORS.textDim, fontSize: 13, fontFamily: "inherit",
+          fontWeight: active ? 600 : 400,
+        }}
+      >
+        <Icon size={15} style={{ flexShrink: 0, color: active ? COLORS.accent : COLORS.textFaint }} />
+        <span style={{ flex: 1 }}>{n.label}</span>
+        {showAlert && (
+          <span style={{ background: COLORS.negative, color: "#fff", fontSize: 10.5, fontWeight: 600, borderRadius: 10, padding: "1px 6px" }}>
+            {alerts}
+          </span>
+        )}
+      </button>
+    );
+  };
   const visibleNav = NAV.filter((n) => !n.ownerOnly || role === "owner" || (n.managerOk && role === "manager"));
   return (
     <div style={{ width: 208, background: COLORS.surface, borderRight: `1px solid ${COLORS.border}`, padding: "20px 14px", display: "flex", flexDirection: "column", overflowY: "auto", minHeight: 0, flexShrink: 0, paddingBottom: "calc(20px + env(safe-area-inset-bottom))" }}>
@@ -598,51 +647,22 @@ function Sidebar({ tab, setTab, metrics, role, user, onLogout, onSync, syncing, 
         </button>
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 2, overflowY: "auto" }} className="mn-scroll">
+        {visibleNav.find((n) => n.id === "dashboard") && renderNavItem(visibleNav.find((n) => n.id === "dashboard"))}
         {NAV_SECTIONS.map((section) => {
           const items = section.ids.map((id) => visibleNav.find((n) => n.id === id)).filter(Boolean);
           if (items.length === 0) return null;
-          const open = !section.collapsible || moreOpen || items.some((n) => n.id === tab);
+          const open = Boolean(openSecs[section.title]) || items.some((n) => n.id === tab);
           return (
             <Fragment key={section.title}>
-              {section.collapsible ? (
-                <button
-                  onClick={() => setMoreOpen((v) => !v)}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "none", border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 10, letterSpacing: "0.06em", textTransform: "uppercase", color: COLORS.textDim, padding: "12px 10px 5px", width: "100%" }}
-                >
-                  <span>{section.title} ({items.length})</span>
-                  <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
-                </button>
-              ) : (
-                <div style={{ fontSize: 10, letterSpacing: "0.06em", textTransform: "uppercase", color: COLORS.textFaint, padding: "12px 10px 5px" }}>
-                  {section.title}
-                </div>
-              )}
-              {open && items.map((n) => {
-                const Icon = n.icon;
-                const active = tab === n.id;
-                const showAlert = n.id === "inventory" && alerts > 0;
-                return (
-                  <button
-                    key={n.id}
-                    onClick={() => setTab(n.id)}
-                    style={{
-                      display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 7,
-                      background: active ? COLORS.surface2 : "transparent",
-                      border: "none", cursor: "pointer", textAlign: "left", width: "100%",
-                      color: active ? COLORS.text : COLORS.textDim, fontSize: 13, fontFamily: "inherit",
-                      fontWeight: active ? 600 : 400,
-                    }}
-                  >
-                    <Icon size={15} style={{ flexShrink: 0, color: active ? COLORS.accent : COLORS.textFaint }} />
-                    <span style={{ flex: 1 }}>{n.label}</span>
-                    {showAlert && (
-                      <span style={{ background: COLORS.negative, color: "#fff", fontSize: 10.5, fontWeight: 600, borderRadius: 10, padding: "1px 6px" }}>
-                        {alerts}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+              <button
+                onClick={() => toggleSec(section.title)}
+                aria-expanded={open}
+                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "none", border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 11, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: open ? COLORS.accent : COLORS.textDim, padding: "12px 10px 6px", width: "100%" }}
+              >
+                <span>{section.title} <span style={{ color: COLORS.textFaint, fontWeight: 400 }}>({items.length})</span></span>
+                <ChevronDown size={14} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+              </button>
+              {open && items.map(renderNavItem)}
             </Fragment>
           );
         })}
@@ -1604,7 +1624,7 @@ function Orders({ orders, inventory, accounts, update, updateAccounts, notify, r
     { key: "qty", label: "Qty", type: "number", default: 1 },
     { key: "sell", label: "Sale amount (Rs)", type: "number", default: 0 },
     ...(isManagerOrAbove ? [{ key: "cost", label: "Cost amount (Rs)", type: "number", default: 0 }] : []),
-    { key: "courier", label: "Courier", type: "select", options: ["Leopards", "TCS", "M&P", "Trax", "PostEx", "Other"] },
+    { key: "courier", label: "Courier", type: "combo", options: COURIERS, placeholder: "Courier chunein ya naya likhein" },
     { key: "tracking", label: "Tracking No" },
     { key: "channel", label: "Sales channel", type: "select", options: ["Website", "Instagram", "WhatsApp", "Facebook", "Walk-in / POS", "Other"] },
     { key: "deliveryCharge", label: "Delivery charge (Rs)", type: "number", default: settings?.default_delivery_charge || 0 },
@@ -2468,7 +2488,7 @@ function Customers({ orders, notify, role }) {
 function Broadcast({ rows, isVip }) {
   const [open, setOpen] = useState(false);
   const [segment, setSegment] = useState("vip");
-  const [text, setText] = useState("Assalam o Alaikum {naam}! Zaira's Collection mein naya collection aa gaya hai. Dekhne ke liye reply karein. Shukriya!");
+  const [text, setText] = useState(WA_TPL.newcollection);
   const [sent, setSent] = useState({});
   const [limit, setLimit] = useState(20);
   const daysAgo = (c) => (c.last_order ? (Date.now() - new Date(c.last_order).getTime()) / 86400000 : 9999);
@@ -2479,7 +2499,7 @@ function Broadcast({ rows, isVip }) {
     all: ["Sab (risky aur blocked chhor kar)", (c) => !c.risky && !c.cod_blocked],
   };
   const list = rows.filter((c) => c.phone && SEGMENTS[segment][1](c));
-  const msg = (c) => text.replace(/\{naam\}/g, String(c.name || "").split(" ")[0] || "");
+  const msg = (c) => fillTpl(text, { naam: String(c.name || "").split(" ")[0] || "", dukan: SHOP_NAME });
   const sentCount = list.filter((c) => sent[c.phone_key]).length;
   return (
     <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 9, padding: 18 }}>
@@ -2494,7 +2514,13 @@ function Broadcast({ rows, isVip }) {
               <button key={key} className={segment === key ? "mn-btn" : "mn-btn-ghost"} style={{ fontSize: 12, padding: "5px 10px" }} onClick={() => { setSegment(key); setLimit(20); }}>{label}</button>
             ))}
           </div>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12, color: COLORS.textFaint }}>
+            Tayyar message:
+            {[["newcollection", "Naya collection"], ["sale", "Sale"], ["thanks", "Shukriya"]].map(([k, label]) => (
+              <button key={k} className="mn-btn-ghost" style={{ fontSize: 11.5, padding: "3px 9px" }} onClick={() => setText(WA_TPL[k])}>{label}</button>
+            ))}
+          </div>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4}
             style={{ width: "100%", background: COLORS.surface2, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 10, fontFamily: "inherit", fontSize: 13, resize: "vertical", boxSizing: "border-box" }} />
           <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>
             {"{naam}"} ki jagah customer ka pehla naam lag jata hai. {list.length} customers · {sentCount} ko bhej diya.
@@ -2809,18 +2835,43 @@ const waLink = (phone, text) => `https://wa.me/${waNumber(phone)}?text=${encodeU
 const trackLink = (o) =>
   `${window.location.origin}/?track=1&order=${encodeURIComponent(o.orderNo || "")}`;
 
+// Message formats live on the server (Settings > WhatsApp messages) so the
+// owner can reword them. These are the fallbacks used until they load.
+const SHOP_NAME = "Zaira's Collection";
+let WA_TPL = {
+  confirm: "Assalam o Alaikum {naam},\nAap ka order {order} ({item}) Rs {amount} ka hai. Kya aap confirm karte hain? Apna address aur number bhi check kar lein.\n\n— {dukan}",
+  shipped: "Assalam o Alaikum {naam},\nAap ka order {order} ({item}) dispatch ho gaya hai.\nCourier: {courier}\nTracking: {tracking}\nStatus dekhein: {link}\n\n— {dukan}",
+  delivered: "Assalam o Alaikum {naam},\nAap ka order {order} deliver ho gaya. Shukriya! Pasand aaye to hamein zaroor batayein.\n\n— {dukan}",
+  payment: "Assalam o Alaikum {naam},\nAap ke order {order} ka Rs {baqaya} baqi hai. Meherbani kar ke jaldi ada kar dein. Shukriya!\n\n— {dukan}",
+  returned: "Assalam o Alaikum {naam},\nAap ka order {order} wapis aa gaya hai. Koi masla ho to bata dein, hum madad ke liye hazir hain.\n\n— {dukan}",
+  thanks: "Assalam o Alaikum {naam},\nKhareedari ka shukriya! Aap ke saath kaam karke khushi hui. Dobara zaroor aaiyega.\n\n— {dukan}",
+  newcollection: "Assalam o Alaikum {naam}!\n{dukan} mein naya collection aa gaya hai. Dekhne ke liye reply karein. Shukriya!",
+  sale: "Assalam o Alaikum {naam}!\n{dukan} mein sale lag gayi hai. Limited stock, jaldi order karein. Details ke liye reply karein.",
+};
+const setWaTemplates = (t) => { WA_TPL = { ...WA_TPL, ...(t || {}) }; };
+
+// Fills {placeholders}. A line whose value is empty (no tracking number yet,
+// say) is dropped instead of leaving "Tracking: ".
+function fillTpl(text, vars) {
+  return String(text || "").split("\n")
+    .filter((line) => !(line.match(/\{(\w+)\}/g) || []).some((k) => vars[k.slice(1, -1)] === ""))
+    .map((line) => line.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? vars[k] : `{${k}}`)))
+    .join("\n");
+}
+
 function orderWaText(o) {
-  const name = String(o.customer || "").split(" ")[0] || "";
   const due = Math.max(0, Number(o.sell || 0) - Number(o.amountPaid || 0));
-  const head = `Assalam o Alaikum ${name},`;
-  const tail = "\n\n— Zaira's Collection";
-  if (o.status === "Returned") return `${head} aap ka order ${o.orderNo} wapis aa gaya hai. Koi masla ho to bata dein, hum madad ke liye hazir hain.${tail}`;
-  if (o.status === "Shipped") return `${head} aap ka order ${o.orderNo} (${o.product || ""}) dispatch ho gaya hai.${o.courier ? `\nCourier: ${o.courier}` : ""}${o.tracking ? `\nTracking: ${o.tracking}` : ""}\nStatus dekhein: ${trackLink(o)}${tail}`;
-  if (o.status === "Delivered") {
-    if (due > 0) return `${head} aap ke order ${o.orderNo} ka Rs ${Math.round(due).toLocaleString("en-PK")} baqi hai. Meherbani kar ke jaldi ada kar dein. Shukriya!${tail}`;
-    return `${head} aap ka order ${o.orderNo} deliver ho gaya. Shukriya! Pasand aaye to hamein zaroor batayein.${tail}`;
-  }
-  return `${head} aap ka order ${o.orderNo} (${o.product || ""}) Rs ${Math.round(Number(o.sell || 0)).toLocaleString("en-PK")} ka hai. Kya aap confirm karte hain? Apna address aur number bhi check kar lein.${tail}`;
+  const money = (v) => Math.round(Number(v) || 0).toLocaleString("en-PK");
+  const vars = {
+    naam: String(o.customer || "").split(" ")[0] || "",
+    order: o.orderNo || "", item: o.product || "", amount: money(o.sell), baqaya: money(due),
+    courier: o.courier || "", tracking: o.tracking || "", link: trackLink(o), dukan: SHOP_NAME,
+  };
+  let key = "confirm";
+  if (o.status === "Returned") key = "returned";
+  else if (o.status === "Shipped") key = "shipped";
+  else if (o.status === "Delivered") key = due > 0 ? "payment" : "delivered";
+  return fillTpl(WA_TPL[key], vars);
 }
 
 function WaButton({ phone, text, label = "WhatsApp", style }) {
@@ -2974,7 +3025,7 @@ function BillPortal({ user, onLogout, onChangePassword }) {
         * { box-sizing: border-box; }
         .mn-input { background: ${COLORS.surface2}; border: 1px solid ${COLORS.border}; color: ${COLORS.text}; padding: 11px 12px; border-radius: 10px; font-size: 16px; font-family: inherit; width: 100%; }
         .mn-input:focus { outline: none; border-color: ${COLORS.accent}; box-shadow: 0 0 0 3px ${COLORS.accentDim}; }
-        .mn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: ${COLORS.accent}; color: #241804; border: none; padding: 12px 16px; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit; }
+        .mn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: ${COLORS.accent}; color: ${COLORS.onAccent}; border: none; padding: 12px 16px; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit; }
         .mn-btn:disabled { opacity: .6; }
         .mn-btn-ghost { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: ${COLORS.textDim}; border: 1px solid ${COLORS.border}; padding: 9px 13px; border-radius: 10px; font-size: 13px; cursor: pointer; font-family: inherit; }
         .mn-num { font-variant-numeric: tabular-nums; }
@@ -2997,6 +3048,7 @@ function BillPortal({ user, onLogout, onChangePassword }) {
       <div style={{ display: "flex", gap: 8, padding: "10px 14px 0" }}>
         <button style={seg(view === "new")} onClick={() => { setView("new"); setReceipt(null); }}>Naya bill</button>
         <button style={seg(view === "mine")} onClick={() => setView("mine")}>Mere bills</button>
+        <button style={seg(view === "report")} onClick={() => setView("report")}>Meri report</button>
       </div>
 
       {msg && (
@@ -3006,7 +3058,9 @@ function BillPortal({ user, onLogout, onChangePassword }) {
       )}
 
       <div style={{ flex: 1, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "12px 14px 16px" }}>
-        {view === "mine" ? (
+        {view === "report" ? (
+          <DailyReports user={user} role="biller" notify={setMsg} />
+        ) : view === "mine" ? (
           mine === null ? <div style={{ color: COLORS.textFaint, padding: 20 }}>Loading...</div> :
           mine.length === 0 ? <div style={{ color: COLORS.textFaint, padding: 20, textAlign: "center" }}>Abhi tak aap ka koi bill nahi.</div> : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -3420,7 +3474,7 @@ function Insights({ data, settings, setSettings, role, notify }) {
               <tr key={idx}><td>{u.name}<div style={{ fontSize: 11, color: COLORS.textFaint }}>{u.phone}</div></td>
                 <td className="mn-num" style={{ color: COLORS.negative }}>{fmt(u.due)}</td>
                 <td style={{ color: u.oldest > 30 ? COLORS.negative : COLORS.textFaint, fontSize: 12 }}>{u.oldest} din</td>
-                <td><WaButton phone={u.phone} label="Yaad dilayein" text={`Assalam o Alaikum ${String(u.name).split(" ")[0]}, aap ka Rs ${Math.round(u.due).toLocaleString("en-PK")} hamare paas baqi hai (${u.bills} bill). Meherbani kar ke jaldi ada kar dein. Shukriya!\n— Zaira's Collection`} /></td></tr>
+                <td><WaButton phone={u.phone} label="Yaad dilayein" text={fillTpl(WA_TPL.payment, { naam: String(u.name).split(" ")[0], order: "(purane bills)", baqaya: Math.round(u.due).toLocaleString("en-PK"), dukan: SHOP_NAME })} /></td></tr>
             ))}</tbody></table></div>
         )}
       </div>
@@ -3790,6 +3844,310 @@ function DailySummaryCard({ role, notify }) {
         </div>
       )}
       <div style={{ fontSize: 11, color: COLORS.textFaint, marginTop: 8 }}>Har raat 9 baje ye email par bhi aata hai (agar email backup set hai).</div>
+    </div>
+  );
+}
+
+// Settings > WhatsApp messages: reword the ready-made texts.
+const WA_LABELS = {
+  confirm: "Order confirm karwana", shipped: "Parcel dispatch hua", delivered: "Parcel deliver hua",
+  payment: "Baqaya yaad dilana", returned: "Parcel wapis aaya", thanks: "Shukriya",
+  newcollection: "Naya collection", sale: "Sale",
+};
+function WaTemplatesEditor({ notify }) {
+  const [tpl, setTpl] = useState(null);
+  const [defaults, setDefaults] = useState({});
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { getWaTemplates().then((r) => { setTpl(r.templates); setDefaults(r.defaults); }).catch((e) => notify(e.message)); }, []);
+  if (!tpl) return null;
+  const save = async () => {
+    setSaving(true);
+    try { const r = await saveWaTemplates(tpl); setTpl(r.templates); setWaTemplates(r.templates); notify("WhatsApp messages save ho gaye"); }
+    catch (err) { notify(err.message); } finally { setSaving(false); }
+  };
+  const sample = { naam: "Ayesha", order: "INV-00123", item: "Lawn 3pc", amount: "4,500", baqaya: "1,500", courier: "TCS", tracking: "TCS12345", link: "munshi.app/track", dukan: SHOP_NAME };
+  return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 9, padding: 18, marginTop: 16 }}>
+      <SectionHeading title="WhatsApp messages" />
+      <div style={{ fontSize: 12, color: COLORS.textFaint, lineHeight: 1.6, marginBottom: 12 }}>
+        Har message ka format yahan badal sakte hain. Ye jagah-naam khud bhar jate hain:
+        {" "}{"{naam} {order} {item} {amount} {baqaya} {courier} {tracking} {link} {dukan}"}.
+        Jis line ki value khali ho (jaise tracking number nahi), wo line message se hat jati hai.
+      </div>
+      {Object.keys(WA_LABELS).map((k) => (
+        <div key={k} style={{ marginBottom: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+            <label style={{ fontSize: 12.5, fontWeight: 600 }}>{WA_LABELS[k]}</label>
+            <button className="mn-btn-ghost" style={{ fontSize: 11, padding: "2px 8px" }} onClick={() => setTpl((t) => ({ ...t, [k]: defaults[k] }))}>Pehle jaisa</button>
+          </div>
+          <textarea value={tpl[k] || ""} onChange={(e) => setTpl((t) => ({ ...t, [k]: e.target.value }))} rows={4}
+            style={{ width: "100%", background: COLORS.surface2, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 10, fontFamily: "inherit", fontSize: 13, resize: "vertical", boxSizing: "border-box" }} />
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint, whiteSpace: "pre-wrap", background: COLORS.surface2, borderRadius: 8, padding: "6px 10px", marginTop: 4 }}>
+            <b>Aise dikhega:</b>{"\n"}{fillTpl(tpl[k], sample)}
+          </div>
+        </div>
+      ))}
+      <button className="mn-btn" onClick={save} disabled={saving}>{saving ? "Save ho raha hai..." : "Messages save karein"}</button>
+    </div>
+  );
+}
+
+// =====================================================================
+// Stock bills & analysis: every supplier bill (maal aaya) and every return
+// bill (maal wapis), date-wise, with the bill photo and a check of what the
+// paper says against what was entered in the app.
+// =====================================================================
+function BillsAnalysis({ notify }) {
+  const [rows, setRows] = useState(null);
+  const [month, setMonth] = useState(todayISO().slice(0, 7));
+  const [filter, setFilter] = useState("all");
+
+  useEffect(() => {
+    Promise.all([listPurchases(), listSupplierReturns()]).then(([pos, rets]) => {
+      const n = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+      const a = (pos || []).map((p) => ({
+        id: `p${p.id}`, kind: "in", date: String(p.date).slice(0, 10), supplier: p.supplier_name || "—", ref: p.po_no,
+        qty: Number(p.total_qty || 0), billQty: n(p.bill_qty), amount: Number(p.total || 0), billAmount: n(p.bill_amount),
+        hasBill: Boolean(p.bill_image_url), img: p.bill_image_url,
+      }));
+      const b = (rets || []).map((r) => ({
+        id: `r${r.id}`, kind: "out", date: String(r.date).slice(0, 10), supplier: r.supplier || "—", ref: r.ref_no,
+        qty: Number(r.total_qty || 0), billQty: n(r.bill_qty), amount: Number(r.total || 0), billAmount: n(r.bill_amount),
+        hasBill: Boolean(r.bill_image_url), img: r.bill_image_url,
+      }));
+      setRows([...a, ...b].map((r) => {
+        let status = "ok";
+        if (!r.hasBill) status = "nobill";
+        else if ((r.billAmount !== null && Math.abs(r.billAmount - r.amount) > 0.5) || (r.billQty !== null && Math.abs(r.billQty - r.qty) > 0.5)) status = "gap";
+        else if (r.billAmount === null && r.billQty === null) status = "unchecked";
+        return { ...r, status };
+      }));
+    }).catch((err) => notify(`Bills load nahi huay: ${err.message}`));
+  }, []);
+
+  const months = useMemo(() => {
+    const set = new Set((rows || []).map((r) => r.date.slice(0, 7)));
+    set.add(todayISO().slice(0, 7));
+    return [...set].sort().reverse();
+  }, [rows]);
+
+  if (!rows) return <EmptyRow text="Bills load ho rahe hain..." />;
+
+  const inMonth = rows.filter((r) => r.date.slice(0, 7) === month);
+  const shown = inMonth.filter((r) => filter === "all" || (filter === "gap" && r.status === "gap") || (filter === "nobill" && r.status === "nobill"))
+    .sort((x, y) => (x.date < y.date ? 1 : -1));
+  const sum = (list, f) => list.reduce((t, r) => t + f(r), 0);
+  const ins = inMonth.filter((r) => r.kind === "in"), outs = inMonth.filter((r) => r.kind === "out");
+  const gaps = inMonth.filter((r) => r.status === "gap").length;
+  const nobill = inMonth.filter((r) => r.status === "nobill").length;
+
+  const bySupplier = {};
+  inMonth.forEach((r) => {
+    const e = (bySupplier[r.supplier] = bySupplier[r.supplier] || { inQty: 0, inAmt: 0, outQty: 0, outAmt: 0, bills: 0 });
+    e.bills += 1;
+    if (r.kind === "in") { e.inQty += r.qty; e.inAmt += r.amount; } else { e.outQty += r.qty; e.outAmt += r.amount; }
+  });
+  const supplierRows = Object.entries(bySupplier).sort((x, y) => y[1].inAmt - x[1].inAmt);
+
+  const badge = (r) => {
+    if (r.status === "gap") {
+      const parts = [];
+      if (r.billAmount !== null && Math.abs(r.billAmount - r.amount) > 0.5) parts.push(`Rs ${Math.round(r.billAmount - r.amount)}`);
+      if (r.billQty !== null && Math.abs(r.billQty - r.qty) > 0.5) parts.push(`${r.billQty - r.qty} pcs`);
+      return <Badge text={`Farq: ${parts.join(", ")}`} tone="negative" />;
+    }
+    if (r.status === "nobill") return <Badge text="Bill ki tasveer nahi" tone="accent" />;
+    if (r.status === "unchecked") return <Badge text="Total nahi likha" tone="info" />;
+    return <Badge text="Theek ✓" tone="positive" />;
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <select className="mn-input" style={{ width: 150 }} value={month} onChange={(e) => setMonth(e.target.value)}>
+          {months.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        {[["all", "Sab bills"], ["gap", "Sirf farq wale"], ["nobill", "Bina tasveer"]].map(([k, label]) => (
+          <button key={k} className={filter === k ? "mn-btn" : "mn-btn-ghost"} style={{ fontSize: 12, padding: "6px 11px" }} onClick={() => setFilter(k)}>{label}</button>
+        ))}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px,1fr))", gap: 12 }}>
+        <StatCard label="Maal aaya" value={`${sum(ins, (r) => r.qty)} pcs`} sub={`${fmt(sum(ins, (r) => r.amount))} · ${ins.length} bill`} />
+        <StatCard label="Maal wapis gaya" value={`${sum(outs, (r) => r.qty)} pcs`} sub={`${fmt(sum(outs, (r) => r.amount))} · ${outs.length} bill`} />
+        <StatCard label="Farq wale bills" value={gaps} sub="Bill aur app ka hisaab alag" tone={gaps ? "negative" : "positive"} />
+        <StatCard label="Bina tasveer bills" value={nobill} sub="Bill ki photo nahi lagi" tone={nobill ? "negative" : "positive"} />
+      </div>
+
+      <Panel title="Bills (date-wise)" count={`${shown.length} bills`}>
+        {shown.length === 0 ? <EmptyRow text="Is mahine mein koi bill nahi." /> : (
+          <div className="mn-tablewrap"><table className="mn-table">
+            <thead><tr><th>Date</th><th></th><th>Kis ka</th><th>Ref</th><th>Pieces (app / bill)</th><th>Rs (app / bill)</th><th>Hisaab</th></tr></thead>
+            <tbody>{shown.map((r) => (
+              <tr key={r.id}>
+                <td style={{ whiteSpace: "nowrap" }}>{r.date}</td>
+                <td>{r.img ? <a href={`${API_BASE_URL}${r.img}`} target="_blank" rel="noreferrer"><img src={`${API_BASE_URL}${r.img}`} alt="Bill" style={{ width: 40, height: 40, objectFit: "cover", borderRadius: 6, border: `1px solid ${COLORS.border}` }} /></a> : <span style={{ color: COLORS.textFaint }}>—</span>}</td>
+                <td>{r.supplier}<div style={{ fontSize: 11, color: r.kind === "in" ? COLORS.positive : COLORS.accent }}>{r.kind === "in" ? "Maal aaya" : "Maal wapis"}</div></td>
+                <td style={{ color: COLORS.textDim }}>{r.ref || "—"}</td>
+                <td className="mn-num">{r.qty} / {r.billQty === null ? "—" : r.billQty}</td>
+                <td className="mn-num">{fmt(r.amount)} / {r.billAmount === null ? "—" : fmt(r.billAmount)}</td>
+                <td>{badge(r)}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </Panel>
+
+      <Panel title="Supplier-wise hisaab" count={`${supplierRows.length} supplier`}>
+        {supplierRows.length === 0 ? <EmptyRow text="Is mahine koi data nahi." /> : (
+          <div className="mn-tablewrap"><table className="mn-table">
+            <thead><tr><th>Supplier</th><th>Bills</th><th>Maal aaya</th><th>Wapis gaya</th><th>Net</th></tr></thead>
+            <tbody>{supplierRows.map(([name, e]) => (
+              <tr key={name}>
+                <td>{name}</td><td className="mn-num">{e.bills}</td>
+                <td className="mn-num">{e.inQty} pcs · {fmt(e.inAmt)}</td>
+                <td className="mn-num">{e.outQty} pcs · {fmt(e.outAmt)}</td>
+                <td className="mn-num" style={{ fontWeight: 600 }}>{e.inQty - e.outQty} pcs · {fmt(e.inAmt - e.outAmt)}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+// =====================================================================
+// Daily report: everyone writes what they did today and what is planned
+// for tomorrow. The owner sees everyone's and how each person performed;
+// a manager sees everyone except the owner; staff only their own.
+// =====================================================================
+function DailyReports({ user, role, notify }) {
+  const isBoss = role === "owner" || role === "manager";
+  const [day, setDay] = useState(todayISO());
+  const [data, setData] = useState(null);
+  const [done, setDone] = useState("");
+  const [plan, setPlan] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [mine, setMine] = useState([]);
+  const [range, setRange] = useState(7);
+  const [perf, setPerf] = useState(null);
+
+  const load = () => getDailyReport(day).then((d) => {
+    setData(d); setDone(d.mine ? d.mine.done || "" : ""); setPlan(d.mine ? d.mine.plan || "" : "");
+  }).catch((err) => notify(err.message));
+  useEffect(() => { setData(null); load(); }, [day]);
+  useEffect(() => { getMyReports().then(setMine).catch(() => {}); }, [data]);
+  useEffect(() => {
+    const to = todayISO();
+    const from = new Date(Date.now() - (range - 1) * 86400000).toLocaleDateString("en-CA");
+    getPerformance(from, to).then(setPerf).catch(() => setPerf(null));
+  }, [range, data]);
+
+  const age = Math.round((Date.parse(todayISO()) - Date.parse(day)) / 86400000);
+  const editable = age >= 0 && age <= 3;
+
+  const save = async () => {
+    setSaving(true);
+    try { await saveDailyReport({ day, done, plan }); notify("Report save ho gayi"); await load(); }
+    catch (err) { notify(err.message); } finally { setSaving(false); }
+  };
+
+  const box = { background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16 };
+  const area = { width: "100%", background: COLORS.surface2, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 10, fontFamily: "inherit", fontSize: 13.5, resize: "vertical", boxSizing: "border-box" };
+  const timeOf = (v) => String(v || "").slice(11, 16);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <input type="date" className="mn-input" style={{ width: 170 }} value={day} max={todayISO()} onChange={(e) => e.target.value && setDay(e.target.value)} />
+        {day !== todayISO() && <button className="mn-btn-ghost" onClick={() => setDay(todayISO())}>Aaj</button>}
+        <span style={{ fontSize: 12, color: COLORS.textFaint }}>{role === "staff" || role === "biller" ? "Aap sirf apni report dekh sakte hain." : isBoss ? "Poori team ki reports neeche hain." : ""}</span>
+      </div>
+
+      {!data ? <EmptyRow text="Load ho raha hai..." /> : (
+        <>
+          <div style={box}>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Meri report — {day}</div>
+            {data.lastPlan && (
+              <div style={{ fontSize: 12.5, background: COLORS.accentDim, border: `1px solid ${COLORS.accent}`, borderRadius: 8, padding: "8px 10px", margin: "8px 0", whiteSpace: "pre-wrap" }}>
+                <b>{data.lastPlan.day} ko aap ne likha tha ke karna hai:</b>{"\n"}{data.lastPlan.plan}
+              </div>
+            )}
+            <label style={{ fontSize: 12, color: COLORS.textFaint, display: "block", margin: "8px 0 4px" }}>Aaj kya kiya?</label>
+            <textarea rows={4} style={area} value={done} disabled={!editable} onChange={(e) => setDone(e.target.value)} placeholder="Jaise: 12 orders pack kiye, 30 suit stock mein add kiye, 3 customers ko call ki..." />
+            <label style={{ fontSize: 12, color: COLORS.textFaint, display: "block", margin: "10px 0 4px" }}>Kal kya karna hai?</label>
+            <textarea rows={3} style={area} value={plan} disabled={!editable} onChange={(e) => setPlan(e.target.value)} placeholder="Jaise: naya maal gin kar add karna, returns check karne..." />
+            {editable ? (
+              <button className="mn-btn" style={{ marginTop: 10 }} onClick={save} disabled={saving}>{saving ? "Save ho raha hai..." : data.mine ? "Report update karein" : "Report save karein"}</button>
+            ) : <div style={{ fontSize: 12, color: COLORS.textFaint, marginTop: 8 }}>Report sirf aaj ya pichle 3 din ki likhi ja sakti hai.</div>}
+            {data.mine && <span style={{ fontSize: 11.5, color: COLORS.positive, marginLeft: 10 }}>Likhi hui hai ({timeOf(data.mine.updated_at)})</span>}
+          </div>
+
+          {data.canSeeTeam && (
+            <div style={box}>
+              <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Team ki reports — {day}</div>
+              {data.missing.length > 0 && (
+                <div style={{ fontSize: 12.5, color: COLORS.negative, marginBottom: 10 }}>
+                  Abhi tak nahi likhi: {data.missing.map((m) => `${m.name} (${m.role})`).join(", ")}
+                </div>
+              )}
+              {data.reports.filter((r) => String(r.user_id) !== String(user.id)).length === 0 ? (
+                <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>Is din kisi aur ne report nahi likhi.</div>
+              ) : data.reports.filter((r) => String(r.user_id) !== String(user.id)).map((r) => (
+                <div key={r.id} style={{ borderTop: `1px solid ${COLORS.borderSoft}`, padding: "10px 0" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <b style={{ fontSize: 13.5 }}>{r.user_name} <span style={{ fontWeight: 400, color: COLORS.textFaint, fontSize: 11.5 }}>· {r.role}</span></b>
+                    <span style={{ fontSize: 11.5, color: COLORS.textFaint }}>{timeOf(r.updated_at)}</span>
+                  </div>
+                  {r.done && <div style={{ fontSize: 13, whiteSpace: "pre-wrap", marginTop: 4 }}><span style={{ color: COLORS.positive }}>Kiya:</span> {r.done}</div>}
+                  {r.plan && <div style={{ fontSize: 13, whiteSpace: "pre-wrap", marginTop: 4 }}><span style={{ color: COLORS.accent }}>Kal karna hai:</span> {r.plan}</div>}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div style={box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>{data.canSeeTeam ? "Team ki performance" : "Meri performance"}</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                {[7, 30].map((d) => <button key={d} className={range === d ? "mn-btn" : "mn-btn-ghost"} style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => setRange(d)}>{d} din</button>)}
+              </div>
+            </div>
+            {!perf ? <EmptyRow text="Load ho raha hai..." /> : (
+              <div className="mn-tablewrap"><table className="mn-table">
+                <thead><tr><th>Naam</th><th>Role</th><th>Reports</th><th>Bills</th><th>Sale</th><th>App mein kaam</th></tr></thead>
+                <tbody>{perf.people.map((p) => (
+                  <tr key={p.id}>
+                    <td>{p.name}</td>
+                    <td style={{ color: COLORS.textDim }}>{p.role}</td>
+                    <td className="mn-num" style={{ color: p.role !== "owner" && p.reports < perf.days / 2 ? COLORS.negative : COLORS.text }}>{p.reports} / {perf.days}</td>
+                    <td className="mn-num">{p.bills}</td>
+                    <td className="mn-num">{fmt(p.sales)}</td>
+                    <td className="mn-num">{p.activity}</td>
+                  </tr>
+                ))}</tbody>
+              </table></div>
+            )}
+            <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 8 }}>
+              Reports = kitne din likhi. Bills aur Sale = jo bills us ne banaye. App mein kaam = stock, orders waghera mein kitni tabdeelian ki.
+            </div>
+          </div>
+
+          {!data.canSeeTeam && mine.length > 0 && (
+            <div style={box}>
+              <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>Meri pichli reports</div>
+              {mine.map((r) => (
+                <div key={r.day} style={{ borderTop: `1px solid ${COLORS.borderSoft}`, padding: "8px 0", fontSize: 13 }}>
+                  <b>{r.day}</b>
+                  {r.done && <div style={{ whiteSpace: "pre-wrap" }}><span style={{ color: COLORS.positive }}>Kiya:</span> {r.done}</div>}
+                  {r.plan && <div style={{ whiteSpace: "pre-wrap" }}><span style={{ color: COLORS.accent }}>Karna tha:</span> {r.plan}</div>}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -5243,7 +5601,7 @@ function SupplierReturns({ suppliers, inventory, notify, role, reload }) {
       )}
 
       {viewing && (
-        <SupplierReturnDetail id={viewing} notify={notify} onClose={() => setViewing(null)} />
+        <SupplierReturnDetail id={viewing} notify={notify} inventory={inventory} reload={reload} onClose={() => setViewing(null)} />
       )}
 
       <Panel
@@ -5302,13 +5660,34 @@ function SupplierReturns({ suppliers, inventory, notify, role, reload }) {
   );
 }
 
-function SupplierReturnDetail({ id, notify, onClose }) {
+function SupplierReturnDetail({ id, notify, onClose, inventory = [], reload }) {
   const [data, setData] = useState(null);
-  useEffect(() => {
-    getSupplierReturn(id).then(setData).catch((err) => notify(`Load failed: ${err.message}`));
-  }, [id]);
+  const [pick, setPick] = useState({});
+  const [busy, setBusy] = useState("");
+  const load = () => getSupplierReturn(id).then(setData).catch((err) => notify(`Load failed: ${err.message}`));
+  useEffect(() => { load(); }, [id]);
 
   if (!data) return <EmptyRow text="Load ho raha hai..." />;
+
+  const fixStock = async (it) => {
+    const invId = it.inventory_id || pick[it.id] || (inventory.find((x) => String(x.name).toLowerCase() === String(it.name).toLowerCase()) || {}).id;
+    if (!invId) return notify("Pehle inventory ka item chunein");
+    const inv = inventory.find((x) => x.id === invId);
+    const sure = window.confirm(
+      `${inv ? inv.name : it.name}: ${Number(it.qty)} pieces stock se kam karein?\n\n` +
+      (it.stock_applied === null ? "Ye purani return hai: pehle inventory dekh lein ke stock pehle se kam to nahi ho chuka, warna do baar kam ho jayega." : "Is return se stock kam nahi hua tha.")
+    );
+    if (!sure) return;
+    setBusy(it.id);
+    try {
+      await applyReturnStock(id, [{ id: it.id, inventoryId: invId }]);
+      notify("Stock kam ho gaya");
+      await load();
+      reload && reload();
+    } catch (err) { notify(err.message); } finally { setBusy(""); }
+  };
+
+  const totalQty = (data.items || []).reduce((t, i) => t + Number(i.qty || 0), 0);
   return (
     <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 9, padding: 18 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
@@ -5316,21 +5695,48 @@ function SupplierReturnDetail({ id, notify, onClose }) {
         <button onClick={onClose} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><X size={16} /></button>
       </div>
       <div className="mn-tablewrap"><table className="mn-table">
-        <thead><tr><th></th><th>Item</th><th>SKU</th><th>Pieces</th><th>Rate</th><th>Value</th></tr></thead>
+        <thead><tr><th></th><th>Item</th><th>SKU</th><th>Pieces</th><th>Rate</th><th>Value</th><th>Stock</th></tr></thead>
         <tbody>
-          {(data.items || []).map((it) => (
-            <tr key={it.id}>
-              <td><Thumb url={it.image_url} size={44} /></td>
-              <td>{it.name}</td>
-              <td style={{ color: COLORS.textDim }}>{it.sku || "—"}</td>
-              <td className="mn-num">{Number(it.qty)}</td>
-              <td className="mn-num">{fmt(it.unit_cost)}</td>
-              <td className="mn-num">{fmt(Number(it.qty) * Number(it.unit_cost))}</td>
-            </tr>
-          ))}
+          {(data.items || []).map((it) => {
+            const applied = it.stock_applied === true;
+            const unknown = it.stock_applied === null || it.stock_applied === undefined;
+            return (
+              <tr key={it.id}>
+                <td><Thumb url={it.image_url} size={44} /></td>
+                <td>{it.name}</td>
+                <td style={{ color: COLORS.textDim }}>{it.sku || "—"}</td>
+                <td className="mn-num">{Number(it.qty)}</td>
+                <td className="mn-num">{fmt(it.unit_cost)}</td>
+                <td className="mn-num">{fmt(Number(it.qty) * Number(it.unit_cost))}</td>
+                <td style={{ fontSize: 12, minWidth: 190 }}>
+                  {applied ? <span style={{ color: COLORS.positive }}>Stock kam hua ✓</span> : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                      <span style={{ color: unknown ? COLORS.accent : COLORS.negative }}>
+                        {unknown ? "Pata nahi (purani return)" : "Stock kam nahi hua!"}
+                      </span>
+                      {!it.inventory_id && (
+                        <select className="mn-input" style={{ fontSize: 12 }} value={pick[it.id] || ""} onChange={(e) => setPick((m) => ({ ...m, [it.id]: e.target.value }))}>
+                          <option value="">— inventory item chunein —</option>
+                          {[...inventory].sort((x, y) => String(x.name).localeCompare(String(y.name))).map((x) => (
+                            <option key={x.id} value={x.id}>{x.name}{x.sku ? ` (${x.sku})` : ""} — {x.quantity}</option>
+                          ))}
+                        </select>
+                      )}
+                      <button className="mn-btn-ghost" style={{ fontSize: 11, padding: "3px 8px" }} disabled={busy === it.id} onClick={() => fixStock(it)}>
+                        {busy === it.id ? "..." : "Stock abhi kam karein"}
+                      </button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table></div>
       {data.notes && <div style={{ fontSize: 12, color: COLORS.textFaint, marginTop: 10 }}>{data.notes}</div>}
+      <BillAttach title="Wapsi ka bill" record={data} calcAmount={Number(data.total || 0)} calcQty={totalQty}
+        amountLabel="Supplier ke bill / credit note par total (Rs)"
+        save={(b) => saveSupplierReturnBill(id, b)} onSaved={() => load()} notify={notify} />
     </div>
   );
 }
@@ -5341,6 +5747,9 @@ function SupplierReturnForm({ suppliers, inventory, notify, onCancel, onSaved })
   const [date, setDate] = useState(todayISO());
   const [reason, setReason] = useState("Kharab / faulty");
   const [notes, setNotes] = useState("");
+  const [billImg, setBillImg] = useState(null);
+  const [billAmt, setBillAmt] = useState("");
+  const [billQtyVal, setBillQtyVal] = useState("");
   const [saving, setSaving] = useState(false);
   const [items, setItems] = useState([
     { key: genId(), inventoryId: "", name: "", sku: "", qty: 1, unitCost: 0, stock: null, image: null },
@@ -5381,6 +5790,9 @@ function SupplierReturnForm({ suppliers, inventory, notify, onCancel, onSaved })
       await createSupplierReturn({
         supplierId: supplierId || null, supplierName: supplierName || null,
         date, reason, notes,
+        bill_image: billImg || undefined,
+        bill_amount: billAmt === "" ? undefined : Number(billAmt) || 0,
+        bill_qty: billQtyVal === "" ? undefined : Number(billQtyVal) || 0,
         items: clean.map((it) => ({
           inventoryId: it.inventoryId || null, name: it.name, sku: it.sku,
           qty: Number(it.qty), unitCost: Number(it.unitCost) || 0,
@@ -5471,6 +5883,15 @@ function SupplierReturnForm({ suppliers, inventory, notify, onCancel, onSaved })
 
       <div style={{ marginTop: 12 }}>
         <input className="mn-input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)" />
+      </div>
+      <div style={{ marginTop: 12, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <div>
+          <label style={{ fontSize: 11, color: COLORS.textFaint, display: "block", marginBottom: 4 }}>Bill / credit note ki tasveer (optional)</label>
+          <input type="file" accept="image/*" style={{ fontSize: 11, color: COLORS.textFaint }} onChange={(e) => readBillImage(e.target.files && e.target.files[0], setBillImg)} />
+          {billImg && <img src={billImg} alt="Bill" style={{ width: 80, display: "block", marginTop: 6, borderRadius: 6, border: `1px solid ${COLORS.border}` }} />}
+        </div>
+        <input className="mn-input" type="number" style={{ width: 150 }} value={billAmt} onChange={(e) => setBillAmt(e.target.value)} placeholder="Bill par total Rs" />
+        <input className="mn-input" type="number" style={{ width: 130 }} value={billQtyVal} onChange={(e) => setBillQtyVal(e.target.value)} placeholder="Bill par pieces" />
       </div>
       <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
         <button className="mn-btn" onClick={save} disabled={saving}>{saving ? "Save ho raha hai..." : "Return save karein"}</button>
@@ -5947,103 +6368,118 @@ function PurchaseDetail({ id, onClose, notify }) {
 // was actually charged. The photo lives with the order, and the amount
 // written on it is compared against the total the app worked out from
 // the lines — a mismatch is where money quietly leaks.
-function PurchaseBill({ po, notify, onSaved }) {
-  const [amount, setAmount] = useState(po.bill_amount ?? "");
+// Shrinks a photo of a paper bill so it stays readable but small.
+function readBillImage(file, done) {
+  if (!file) return;
+  const img = new Image();
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    img.onload = () => {
+      const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      done(canvas.toDataURL("image/jpeg", 0.75));
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+// The supplier's paper bill: photo, what it says in total (Rs and pieces),
+// checked against what was entered in the app so a missed or extra item
+// shows up straight away.
+function BillAttach({ title, record, calcAmount, calcQty, save, onSaved, notify, amountLabel }) {
+  const [amount, setAmount] = useState(record.bill_amount ?? "");
+  const [qty, setQty] = useState(record.bill_qty ?? "");
   const [preview, setPreview] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  const calculated = Number(po.total || 0);
-  const stated = amount === "" || amount === null ? null : Number(amount) || 0;
-  const gap = stated === null ? null : Math.round((stated - calculated) * 100) / 100;
+  const statedAmount = amount === "" || amount === null ? null : Number(amount) || 0;
+  const statedQty = qty === "" || qty === null ? null : Number(qty) || 0;
+  const gap = statedAmount === null ? null : Math.round((statedAmount - calcAmount) * 100) / 100;
+  const qtyGap = statedQty === null ? null : statedQty - calcQty;
 
-  const pickFile = (file) => {
-    if (!file) return;
-    const img = new Image();
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      img.onload = () => {
-        // A bill needs to stay readable, so it is allowed more pixels
-        // than a product thumbnail.
-        const maxDim = 1400;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        setPreview(canvas.toDataURL("image/jpeg", 0.75));
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const save = async () => {
+  const doSave = async () => {
     setSaving(true);
     try {
-      const next = await savePurchaseBill(po.id, {
+      const next = await save({
         billImage: preview === null ? undefined : preview,
         billAmount: amount === "" ? undefined : Number(amount) || 0,
+        billQty: qty === "" ? undefined : Number(qty) || 0,
       });
       setPreview(null);
-      onSaved(next);
+      onSaved && onSaved(next);
       notify("Bill save ho gaya");
     } catch (err) {
       notify(`Bill save nahi hua: ${err.message}`);
     } finally { setSaving(false); }
   };
 
-  const shown = preview || (po.bill_image_url ? `${API_BASE_URL}${po.bill_image_url}` : null);
+  const shown = preview || (record.bill_image_url ? `${API_BASE_URL}${record.bill_image_url}` : null);
+  const warn = { display: "flex", justifyContent: "space-between", fontSize: 13.5, fontWeight: 700, color: COLORS.negative, paddingTop: 6 };
 
   return (
     <div style={{ marginTop: 14, borderTop: `1px solid ${COLORS.border}`, paddingTop: 14 }}>
-      <SectionHeading title="Supplier ka bill" />
+      <SectionHeading title={title} />
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
         <div>
           {shown ? (
             <a href={shown} target="_blank" rel="noreferrer">
-              <img
-                src={shown} alt="Supplier bill"
-                style={{ width: 150, borderRadius: 8, border: `1px solid ${COLORS.border}`, display: "block" }}
-              />
+              <img src={shown} alt="Bill" style={{ width: 150, borderRadius: 8, border: `1px solid ${COLORS.border}`, display: "block" }} />
             </a>
           ) : (
             <div style={{ width: 150, height: 110, borderRadius: 8, border: `1px dashed ${COLORS.border}`, display: "flex", alignItems: "center", justifyContent: "center", color: COLORS.textFaint, fontSize: 11 }}>
               Bill ki tasveer nahi
             </div>
           )}
-          <input
-            type="file" accept="image/*" style={{ marginTop: 8, fontSize: 11, color: COLORS.textFaint, maxWidth: 150 }}
-            onChange={(e) => pickFile(e.target.files && e.target.files[0])}
-          />
+          <input type="file" accept="image/*" style={{ marginTop: 8, fontSize: 11, color: COLORS.textFaint, maxWidth: 150 }}
+            onChange={(e) => readBillImage(e.target.files && e.target.files[0], setPreview)} />
         </div>
 
         <div style={{ flex: 1, minWidth: 220 }}>
-          <label style={{ fontSize: 11, color: COLORS.textFaint, display: "block", marginBottom: 4 }}>
-            Bill par likha total (Rs)
-          </label>
-          <input
-            className="mn-input" type="number" style={{ maxWidth: 180 }}
-            value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0"
-          />
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <div>
+              <label style={{ fontSize: 11, color: COLORS.textFaint, display: "block", marginBottom: 4 }}>{amountLabel || "Bill par likha total (Rs)"}</label>
+              <input className="mn-input" type="number" style={{ width: 150 }} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: COLORS.textFaint, display: "block", marginBottom: 4 }}>Bill par kul pieces</label>
+              <input className="mn-input" type="number" style={{ width: 120 }} value={qty} onChange={(e) => setQty(e.target.value)} placeholder="0" />
+            </div>
+          </div>
           <div style={{ marginTop: 10 }}>
-            <RowLine label="App ka hisaab (items se)" value={calculated} />
-            {stated !== null && <RowLine label="Bill par likha hua" value={stated} />}
+            <RowLine label="App ka hisaab (items se)" value={calcAmount} />
+            {statedAmount !== null && <RowLine label="Bill par likha hua" value={statedAmount} />}
             {gap !== null && gap !== 0 && (
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, fontWeight: 700, color: COLORS.negative, paddingTop: 6 }}>
-                <span>{gap > 0 ? "Bill zyada hai" : "Bill kam hai"}</span>
-                <span className="mn-num">{fmt(Math.abs(gap))}</span>
+              <div style={warn}><span>{gap > 0 ? "Bill zyada hai" : "Bill kam hai"}</span><span className="mn-num">{fmt(Math.abs(gap))}</span></div>
+            )}
+            {gap === 0 && <div style={{ fontSize: 12, color: COLORS.positive, paddingTop: 6 }}>Rupay ka hisaab barabar hai.</div>}
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, paddingTop: 8 }}>
+              <span>Pieces (app mein)</span><span className="mn-num">{calcQty}</span>
+            </div>
+            {qtyGap !== null && qtyGap !== 0 && (
+              <div style={warn}>
+                <span>{qtyGap > 0 ? `Bill ke hisaab se ${qtyGap} pieces app mein add nahi hue` : `App mein ${Math.abs(qtyGap)} pieces bill se zyada hain`}</span>
               </div>
             )}
-            {gap === 0 && (
-              <div style={{ fontSize: 12, color: COLORS.positive, paddingTop: 6 }}>Bill aur app ka hisaab barabar hai.</div>
-            )}
+            {qtyGap === 0 && <div style={{ fontSize: 12, color: COLORS.positive, paddingTop: 6 }}>Pieces barabar hain, kuch miss nahi hua.</div>}
           </div>
-          <button className="mn-btn" style={{ marginTop: 10 }} onClick={save} disabled={saving}>
+          <button className="mn-btn" style={{ marginTop: 10 }} onClick={doSave} disabled={saving}>
             {saving ? "Save ho raha hai..." : "Bill save karein"}
           </button>
         </div>
       </div>
     </div>
+  );
+}
+
+function PurchaseBill({ po, notify, onSaved }) {
+  const qty = (po.items || []).reduce((t, i) => t + Number(i.qty || 0), 0) || Number(po.total_qty || 0);
+  return (
+    <BillAttach title="Supplier ka bill" record={po} calcAmount={Number(po.total || 0)} calcQty={qty}
+      save={(b) => savePurchaseBill(po.id, b)} onSaved={onSaved} notify={notify} />
   );
 }
 

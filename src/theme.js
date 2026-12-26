@@ -2,29 +2,30 @@
 // Every colour is a CSS variable so Dark / Light can switch instantly with
 // no re-render: the variables are defined below and swapped by data-theme.
 const VARS = {
+  // Black and gold.
   dark: {
-    bg: "#0F161F", surface: "#161F2A", surface2: "#1D2A38", border: "#26374A", borderSoft: "#1E2C3A",
-    text: "#E9F0F6", textDim: "#8CA0B3", textFaint: "#5A7186",
-    accent: "#E8A33D", accentDim: "#3A2F1C",
-    positive: "#3FB68A", positiveDim: "#173A30",
-    negative: "#E2574C", negativeDim: "#3A1E1C",
-    info: "#5B9BD5", infoDim: "#1B2C3D",
-    overlay: "rgba(0,0,0,0.55)",
+    bg: "#0A0A0B", surface: "#131315", surface2: "#1C1B1E", border: "#2D2A22", borderSoft: "#211F1C",
+    text: "#F4EFE3", textDim: "#AAA392", textFaint: "#757062",
+    accent: "#D4AF37", accentDim: "#2C2610", onAccent: "#17120A",
+    positive: "#3FB68A", positiveDim: "#12301F",
+    negative: "#E2574C", negativeDim: "#38201D",
+    info: "#5B9BD5", infoDim: "#1A2838",
+    overlay: "rgba(0,0,0,0.65)",
   },
   light: {
-    bg: "#F2F5F9", surface: "#FFFFFF", surface2: "#EDF1F6", border: "#D3DCE6", borderSoft: "#E4EAF1",
-    text: "#14202B", textDim: "#4F6477", textFaint: "#7A8DA0",
-    accent: "#C7860F", accentDim: "#FBEBD0",
+    bg: "#FAF7EF", surface: "#FFFFFF", surface2: "#F3EEDF", border: "#E0D8C3", borderSoft: "#EDE7D6",
+    text: "#17130A", textDim: "#5C5543", textFaint: "#857D68",
+    accent: "#8F6B07", accentDim: "#F6EBC8", onAccent: "#FFFFFF",
     positive: "#1E8F67", positiveDim: "#D8F1E7",
     negative: "#CC3B30", negativeDim: "#FBE0DD",
     info: "#2F78C0", infoDim: "#DCEAF7",
-    overlay: "rgba(20,32,43,0.35)",
+    overlay: "rgba(23,19,10,0.4)",
   },
 };
 
 export const COLORS = Object.fromEntries(Object.keys(VARS.dark).map((k) => [k, `var(--mn-${k})`]));
 
-export const CHART_COLORS = ["#E8A33D", "#5B9BD5", "#3FB68A", "#E2574C", "#9B7EDE", "#4FC3C7"];
+export const CHART_COLORS = ["#D4AF37", "#5B9BD5", "#3FB68A", "#E2574C", "#9B7EDE", "#4FC3C7"];
 
 const KEY = "munshi-theme";
 const css = (t) => Object.entries(VARS[t]).map(([k, v]) => `--mn-${k}:${v};`).join("");

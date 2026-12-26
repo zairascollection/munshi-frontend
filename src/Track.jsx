@@ -37,7 +37,7 @@ export default function TrackPage() {
           <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <input style={input} placeholder="Order number (jaise INV-12345)" value={order} onChange={(e) => setOrder(e.target.value)} required />
             <input style={input} type="tel" inputMode="tel" placeholder="Order par likha phone number" value={phone} onChange={(e) => setPhone(e.target.value)} required />
-            <button disabled={loading} style={{ background: COLORS.accent, color: "#241804", border: "none", padding: "13px", borderRadius: 10, fontSize: 15, fontWeight: 700, cursor: "pointer", opacity: loading ? 0.7 : 1 }}>
+            <button disabled={loading} style={{ background: COLORS.accent, color: COLORS.onAccent, border: "none", padding: "13px", borderRadius: 10, fontSize: 15, fontWeight: 700, cursor: "pointer", opacity: loading ? 0.7 : 1 }}>
               {loading ? "Dhoond rahe hain..." : "Track karein"}
             </button>
           </form>
