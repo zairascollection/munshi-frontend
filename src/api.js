@@ -489,3 +489,21 @@ export async function sendReportNow(type) { return request("/summary/report/send
 export async function listCustomerMessages() { return request("/summary/customer-messages"); }
 export async function runRemindersNow() { return request("/summary/reminders/run", { method: "POST", body: {} }); }
 export async function boardPeople() { return request("/board/people"); }
+
+// --- Fingerprint attendance, notifications, meeting chat, stock counts ---
+export async function punchMe() { return request("/punch/me"); }
+export async function punchRegisterOptions() { return request("/punch/register-options", { method: "POST", body: {} }); }
+export async function punchRegister(body) { return request("/punch/register", { method: "POST", body }); }
+export async function punchRemoveFingerprints() { return request("/punch/fingerprints", { method: "DELETE" }); }
+export async function punchOptions() { return request("/punch/options", { method: "POST", body: {} }); }
+export async function punchSubmit(body) { return request("/punch", { method: "POST", body }); }
+export async function punchDay(day) { return request(`/punch/day${day ? `?day=${day}` : ""}`); }
+export async function boardNotifications() { return request("/board/notifications"); }
+export async function boardMessages(id, after = 0) { return request(`/board/${id}/messages?after=${after}`); }
+export async function sendBoardMessage(id, body) { return request(`/board/${id}/messages`, { method: "POST", body: { body } }); }
+export async function listStockCounts() { return request("/stock-counts"); }
+export async function startStockCount(note) { return request("/stock-counts", { method: "POST", body: { note } }); }
+export async function getStockCount(id) { return request(`/stock-counts/${id}`); }
+export async function saveStockCountLines(id, lines) { return request(`/stock-counts/${id}/lines`, { method: "PUT", body: { lines } }); }
+export async function finishStockCount(id, apply) { return request(`/stock-counts/${id}/finish`, { method: "POST", body: { apply } }); }
+export async function deleteStockCount(id) { return request(`/stock-counts/${id}`, { method: "DELETE" }); }

@@ -45,6 +45,9 @@ import {
   backupStatus, backupEmailStatus, sendBackupEmail, downloadBackup, restoreBackup,
   billItems, billMine, billCreate, getAttendance, setAttendance, setChangeReason,
   getClientErrors, clearClientErrors,
+  punchMe, punchRegisterOptions, punchRegister, punchRemoveFingerprints, punchOptions, punchSubmit, punchDay,
+  boardNotifications, boardMessages, sendBoardMessage,
+  listStockCounts, startStockCount, getStockCount, saveStockCountLines, finishStockCount, deleteStockCount,
   listBoard, boardUnread, createBoardPost, deleteBoardPost, ackBoardPost, doneBoardPost,
   getAlerts, downloadReportPdf, sendReportNow, listCustomerMessages, runRemindersNow, boardPeople,
 } from "./api";
@@ -81,7 +84,7 @@ const amountDueOf = (o) => Math.max(0, Number(o.sell || 0) - Number(o.amountPaid
 
 // Bump this whenever a build goes out. It is shown in the sidebar so a
 // device running yesterday's app can be spotted in one look.
-const APP_BUILD = "2026-12-27a";
+const APP_BUILD = "2026-12-27b";
 if (typeof window !== "undefined") window.__MUNSHI_BUILD__ = APP_BUILD;
 
 const NAV = [
@@ -94,6 +97,8 @@ const NAV = [
   { id: "returns", label: "Returns", icon: Undo2, ownerOnly: false },
   { id: "daily", label: "Daily report", icon: FileText, ownerOnly: false },
   { id: "board", label: "Team board", icon: Megaphone, ownerOnly: false },
+  { id: "punch", label: "Meri hazri", icon: UserCheck, ownerOnly: false },
+  { id: "stockcount", label: "Stock gin'na", icon: Boxes, ownerOnly: true, managerOk: true },
   { id: "dayclose", label: "Day close", icon: CalendarDays, ownerOnly: true, managerOk: true },
   { id: "labels", label: "Barcode labels", icon: Tag, ownerOnly: false },
   { id: "insights", label: "Insights", icon: TrendingUp, ownerOnly: true, managerOk: true },
@@ -122,8 +127,8 @@ const NAV = [
 const COURIERS = ["TCS", "Leopards", "PostEx", "M&P (Muhammadi)", "Trax", "BlueEx", "Call Courier", "Daewoo Express", "Pakistan Post", "Rider (apna)", "Self delivery / Haath se", "Other"];
 
 const NAV_SECTIONS = [
-  { title: "Daily kaam", ids: ["pos", "inventory", "orders", "returns", "customers", "daily", "board", "dayclose", "insights"] },
-  { title: "Stock aana / jana", ids: ["purchases", "billsview", "consignments"] },
+  { title: "Daily kaam", ids: ["pos", "inventory", "orders", "returns", "customers", "daily", "board", "punch", "dayclose", "insights"] },
+  { title: "Stock aana / jana", ids: ["purchases", "billsview", "consignments", "stockcount"] },
   { title: "Paisa", ids: ["profit", "reports", "finance", "expenses"] },
   { title: "Log & settings", ids: ["employees", "team", "settings", "history"] },
   // Rarely-used screens are tucked away so the daily list stays short.
@@ -570,6 +575,8 @@ export default function App() {
           {tab === "returns" && <Returns orders={data.orders} notify={notify} role={role} settings={settings} reload={() => loadAll(role)} />}
           {tab === "daily" && <DailyReports user={user} role={role} notify={notify} />}
           {tab === "board" && <TeamBoard user={user} role={role} notify={notify} />}
+          {tab === "punch" && <PunchPage user={user} role={role} notify={notify} />}
+          {tab === "stockcount" && (role === "owner" || role === "manager") && <StockCount notify={notify} />}
           {tab === "billsview" && (role === "owner" || role === "manager") && <BillsAnalysis notify={notify} />}
           {tab === "consignments" && <Consignments inventory={data.inventory} affiliates={data.affiliates || []} orders={data.orders} notify={notify} role={role} reload={() => loadAll(role)} />}
           {tab === "customers" && <Customers orders={data.orders} notify={notify} role={role} />}
@@ -772,6 +779,7 @@ function TopBar({ tab, role, isMobile, onMenu, data, setTab }) {
         <button className="mn-btn-ghost" onClick={() => setSearching(true)} style={{ fontSize: 12, padding: "6px 10px" }} aria-label="Search">
           <Search size={14} /> {!isMobile && "Dhoondein"}
         </button>
+        <NotificationBell onOpen={() => setTab("board")} />
         <span style={{ fontSize: 12.5, color: COLORS.textFaint, whiteSpace: "nowrap" }}>{date}</span>
       </div>
       {searching && <GlobalSearch data={data} onClose={() => setSearching(false)} onGo={(t) => { setSearching(false); setTab(t); }} />}
@@ -3122,6 +3130,7 @@ function BillPortal({ user, onLogout, onChangePassword }) {
             {user.name} · {user.sellerType === "Affiliate" ? "Affiliate" : "Staff"}
           </div>
         </div>
+        <NotificationBell onOpen={() => setView("board")} />
         <ThemeToggle style={{ width: "auto", padding: "7px 10px" }} />
         <button className="mn-btn-ghost" onClick={onChangePassword} title="Password badlein" style={{ padding: "7px 10px" }}>Password</button>
         <button className="mn-btn-ghost" onClick={onLogout} title="Log out" style={{ padding: "7px 10px" }}><LogOut size={14} /></button>
@@ -3132,6 +3141,7 @@ function BillPortal({ user, onLogout, onChangePassword }) {
         <button style={seg(view === "mine")} onClick={() => setView("mine")}>Mere bills</button>
         <button style={seg(view === "report")} onClick={() => setView("report")}>Meri report</button>
         <button style={seg(view === "board")} onClick={() => setView("board")}>Board</button>
+        <button style={seg(view === "punch")} onClick={() => setView("punch")}>Hazri</button>
       </div>
 
       {msg && (
@@ -3141,7 +3151,9 @@ function BillPortal({ user, onLogout, onChangePassword }) {
       )}
 
       <div style={{ flex: 1, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "12px 14px 16px" }}>
-        {view === "board" ? (
+        {view === "punch" ? (
+          <PunchPage user={user} role="biller" notify={setMsg} />
+        ) : view === "board" ? (
           <TeamBoard user={user} role="biller" notify={setMsg} />
         ) : view === "report" ? (
           <DailyReports user={user} role="biller" notify={setMsg} />
@@ -7564,6 +7576,7 @@ function TeamBoard({ user, role, notify }) {
   const blank = { kind: "news", title: "", body: "", important: false, event_at: "", due_date: "", audience: "all", assignee_id: "" };
   const [f, setF] = useState(blank);
   const [busy, setBusy] = useState(false);
+  const [chat, setChat] = useState(null);
 
   const load = () => listBoard().then(setPosts).catch((e) => notify(e.message));
   useEffect(() => { load(); if (isBoss) boardPeople().then(setPeople).catch(() => {}); }, []);
@@ -7635,6 +7648,8 @@ function TeamBoard({ user, role, notify }) {
           {p.kind === "task" && (p.due_date || p.assignee_name) && <div style={{ fontSize: 13, marginTop: 6 }}>{p.assignee_name ? <>Zimmedar: <b>{p.assignee_name}</b> </> : null}{p.due_date ? <>· Aakhri tareekh: <b>{p.due_date}</b></> : null}</div>}
           {p.body && <div style={{ fontSize: 13.5, whiteSpace: "pre-wrap", marginTop: 6 }}>{p.body}</div>}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
+            {p.kind === "meeting" && <a className="mn-btn" style={{ fontSize: 12, padding: "5px 12px", textDecoration: "none" }} target="_blank" rel="noreferrer" href={`https://meet.jit.si/ZairaMunshi${String(p.id).replace(/-/g, "")}#userInfo.displayName=%22${encodeURIComponent(user.name)}%22`}>Video call join</a>}
+            <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 12px" }} onClick={() => setChat(chat === p.id ? null : p.id)}>{chat === p.id ? "Chat band" : "Chat"}</button>
             {!p.acked ? <button className="mn-btn" style={{ fontSize: 12, padding: "5px 12px" }} onClick={() => act(() => ackBoardPost(p.id))}>Samajh gaya</button> : <span style={{ fontSize: 12, color: COLORS.positive }}>Aap ne dekh liya</span>}
             {p.kind === "task" && (p.status === "open"
               ? <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 12px" }} onClick={() => act(() => doneBoardPost(p.id, true), "Task ho gaya")}>Ho gaya</button>
@@ -7642,6 +7657,7 @@ function TeamBoard({ user, role, notify }) {
             {isBoss && <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 12px", color: COLORS.negative }} onClick={() => { if (window.confirm("Ye post delete karein?")) act(() => deleteBoardPost(p.id), "Delete ho gayi"); }}>Delete</button>}
             {isBoss && <span style={{ fontSize: 11.5, color: COLORS.textFaint }}>Dekha: {p.acked_by && p.acked_by.length ? p.acked_by.join(", ") : "abhi kisi ne nahi"} · {AUD_LABEL[p.audience]}</span>}
           </div>
+          {chat === p.id && <BoardChat postId={p.id} user={user} notify={notify} />}
         </div>
       ))}
     </div>
@@ -7662,6 +7678,7 @@ function WorkerPortal({ user, onLogout, onChangePassword, notify }) {
           <div style={{ fontWeight: 700, fontSize: 15 }}>Zaira's Collection</div>
           <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>{user.name} · Worker</div>
         </div>
+        <NotificationBell onOpen={() => setView("board")} />
         <ThemeToggle style={{ width: "auto", padding: "7px 10px" }} />
         <button className="mn-btn-ghost" onClick={onChangePassword} style={{ padding: "7px 10px" }}>Password</button>
         <button className="mn-btn-ghost" onClick={onLogout} style={{ padding: "7px 10px" }}><LogOut size={14} /></button>
@@ -7669,9 +7686,10 @@ function WorkerPortal({ user, onLogout, onChangePassword, notify }) {
       <div style={{ display: "flex", gap: 8, padding: "10px 14px 0" }}>
         <button style={seg(view === "report")} onClick={() => setView("report")}>Meri report</button>
         <button style={seg(view === "board")} onClick={() => setView("board")}>Board{unread > 0 ? ` (${unread})` : ""}</button>
+        <button style={seg(view === "punch")} onClick={() => setView("punch")}>Hazri</button>
       </div>
       <div style={{ flex: 1, padding: "12px 14px 24px", overflowY: "auto" }}>
-        {view === "report" ? <DailyReports user={user} role="worker" notify={notify} /> : <TeamBoard user={user} role="worker" notify={notify} />}
+        {view === "report" ? <DailyReports user={user} role="worker" notify={notify} /> : view === "punch" ? <PunchPage user={user} role="worker" notify={notify} /> : <TeamBoard user={user} role="worker" notify={notify} />}
       </div>
     </div>
   );
@@ -7719,6 +7737,7 @@ function AutoMessages({ role, settings, onSaved, notify }) {
     setForm({
       auto_payment_reminders: String(settings.auto_payment_reminders) === "1",
       auto_bill_whatsapp: String(settings.auto_bill_whatsapp) === "1",
+      punch_require_fingerprint: String(settings.punch_require_fingerprint) === "1",
       reminder_after_days: settings.reminder_after_days || 15,
       dead_stock_days: settings.dead_stock_days || 60,
       late_payment_days: settings.late_payment_days || 7,
@@ -7730,6 +7749,7 @@ function AutoMessages({ role, settings, onSaved, notify }) {
     const res = await saveSettings({
       auto_payment_reminders: form.auto_payment_reminders ? "1" : "0",
       auto_bill_whatsapp: form.auto_bill_whatsapp ? "1" : "0",
+      punch_require_fingerprint: form.punch_require_fingerprint ? "1" : "0",
       reminder_after_days: Number(form.reminder_after_days) || 15,
       dead_stock_days: Number(form.dead_stock_days) || 60,
       late_payment_days: Number(form.late_payment_days) || 7,
@@ -7745,6 +7765,7 @@ function AutoMessages({ role, settings, onSaved, notify }) {
       <div style={{ fontSize: 12, color: COLORS.textFaint, marginBottom: 8 }}>Ye dono abhi band hain. Pehle Meta mein templates approve karwa lein (neeche note dekhein), phir on karein.</div>
       <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.auto_bill_whatsapp} onChange={(e) => setForm({ ...form, auto_bill_whatsapp: e.target.checked })} /> Bill banne ke baad customer ko WhatsApp par khud bhejein</label>
       <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.auto_payment_reminders} onChange={(e) => setForm({ ...form, auto_payment_reminders: e.target.checked })} /> Baqaya yaad dahani khud bhejein, bill ke</label>
+      <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.punch_require_fingerprint} onChange={(e) => setForm({ ...form, punch_require_fingerprint: e.target.checked })} /> Hazri sirf fingerprint se lagey (bina fingerprint wali hazri band)</label>
       <div style={row}><input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.reminder_after_days || ""} onChange={(e) => setForm({ ...form, reminder_after_days: e.target.value })} /> din baad (har itne din baad dobara, zyada se zyada 3 baar)</div>
       <div style={row}>Purana stock: <input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.dead_stock_days || ""} onChange={(e) => setForm({ ...form, dead_stock_days: e.target.value })} /> din se na bika to alert</div>
       <div style={row}>Late payment: <input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.late_payment_days || ""} onChange={(e) => setForm({ ...form, late_payment_days: e.target.value })} /> din se purana baqaya to alert</div>
@@ -7800,6 +7821,265 @@ function CategoryHelper({ items, update, notify, onClose }) {
             <tr key={p.item.id}>
               <td><input type="checkbox" checked={!skip[p.item.id]} onChange={(e) => setSkip({ ...skip, [p.item.id]: !e.target.checked })} /></td>
               <td>{p.item.name}</td><td style={{ color: COLORS.textFaint }}>{p.item.category || "—"}</td><td><b>{p.to}</b></td>
+            </tr>))}</tbody></table></div>
+      )}
+    </div>
+  );
+}
+
+
+// ---------------------------------------------------------------- Notifications bell
+function NotificationBell({ onOpen }) {
+  const [items, setItems] = useState([]);
+  const [open, setOpen] = useState(false);
+  const seen = useRef(null);
+  const poll = useCallback(() => {
+    boardNotifications().then((list) => {
+      setItems(list);
+      // Phone / browser pop-up for anything new while the app is open.
+      if (seen.current === null) { seen.current = new Set(list.map((x) => x.key)); return; }
+      list.filter((x) => !seen.current.has(x.key)).forEach((x) => {
+        seen.current.add(x.key);
+        try { if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(x.title, { body: x.detail || "", icon: "/icon-192.png" }); } catch { /* not allowed */ }
+      });
+    }).catch(() => {});
+  }, []);
+  useEffect(() => { poll(); const t = setInterval(poll, 60000); return () => clearInterval(t); }, [poll]);
+  const enable = () => { try { if (typeof Notification !== "undefined") Notification.requestPermission().then(poll); } catch { /* ignore */ } };
+  const canAsk = typeof Notification !== "undefined" && Notification.permission === "default";
+  return (
+    <div style={{ position: "relative" }}>
+      <button className="mn-btn-ghost" style={{ padding: "6px 9px", position: "relative" }} onClick={() => setOpen((v) => !v)} aria-label="Notifications">
+        <Megaphone size={15} />
+        {items.length > 0 && <span style={{ position: "absolute", top: -5, right: -5, background: COLORS.negative, color: "#fff", fontSize: 10, fontWeight: 700, borderRadius: 10, padding: "1px 5px" }}>{items.length}</span>}
+      </button>
+      {open && (
+        <div style={{ position: "absolute", right: 0, top: "110%", width: 300, maxWidth: "88vw", maxHeight: 380, overflowY: "auto", background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 8, zIndex: 80, boxShadow: "0 8px 24px rgba(0,0,0,.35)" }}>
+          {items.length === 0 ? <div style={{ fontSize: 12.5, color: COLORS.textFaint, padding: 8 }}>Koi nayi notification nahi.</div> : items.map((x) => (
+            <div key={x.key} onClick={() => { setOpen(false); onOpen && onOpen(x); }} style={{ padding: "8px 10px", borderRadius: 8, cursor: "pointer", borderLeft: `3px solid ${x.important ? COLORS.negative : COLORS.accent}`, marginBottom: 4, background: COLORS.surface2 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{x.title}</div>
+              {x.detail && <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>{x.detail}</div>}
+            </div>
+          ))}
+          {canAsk && <button className="mn-btn-ghost" style={{ width: "100%", fontSize: 12, marginTop: 4 }} onClick={enable}>Phone par pop-up chalu karein</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Meeting / post chat
+function BoardChat({ postId, user, notify }) {
+  const [msgs, setMsgs] = useState([]);
+  const [text, setText] = useState("");
+  const last = useRef(0);
+  const box = useRef(null);
+  const load = useCallback(() => {
+    boardMessages(postId, last.current).then((rows) => {
+      if (!rows.length) return;
+      last.current = rows[rows.length - 1].id;
+      setMsgs((m) => [...m, ...rows]);
+    }).catch(() => {});
+  }, [postId]);
+  useEffect(() => { last.current = 0; setMsgs([]); load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs]);
+  const send = async () => {
+    const t = text.trim(); if (!t) return;
+    setText("");
+    try { await sendBoardMessage(postId, t); load(); } catch (e) { notify(e.message); setText(t); }
+  };
+  return (
+    <div style={{ marginTop: 10, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 10, background: COLORS.surface2 }}>
+      <div ref={box} style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
+        {msgs.length === 0 ? <div style={{ fontSize: 12, color: COLORS.textFaint }}>Abhi koi message nahi.</div> : msgs.map((m) => {
+          const mine = String(m.user_id) === String(user.id);
+          return (
+            <div key={m.id} style={{ alignSelf: mine ? "flex-end" : "flex-start", maxWidth: "85%", background: mine ? COLORS.accentDim : COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: "6px 10px" }}>
+              {!mine && <div style={{ fontSize: 11, color: COLORS.accent, fontWeight: 600 }}>{m.user_name}</div>}
+              <div style={{ fontSize: 13, whiteSpace: "pre-wrap" }}>{m.body}</div>
+              <div style={{ fontSize: 10, color: COLORS.textFaint, textAlign: "right" }}>{String(m.created_at).slice(11, 16)}</div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+        <input className="mn-input" style={{ flex: 1 }} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Message likhein..." />
+        <button className="mn-btn" onClick={send}>Bhejein</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Fingerprint attendance
+const toBuf = (b64u) => { const p = b64u.replace(/-/g, "+").replace(/_/g, "/"); const bin = atob(p + "=".repeat((4 - (p.length % 4)) % 4)); return Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer; };
+const fromBuf = (buf) => { let s = ""; new Uint8Array(buf).forEach((b) => { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const fpSupported = () => typeof window !== "undefined" && !!window.PublicKeyCredential && !!navigator.credentials;
+const clockOf = (v) => (v ? new Date(v).toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit" }) : "—");
+const hm = (mins) => `${Math.floor(mins / 60)}h ${mins % 60}m`;
+
+function PunchPage({ user, role, notify }) {
+  const isBoss = role === "owner" || role === "manager";
+  const [me, setMe] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [day, setDay] = useState(todayISO());
+  const [board, setBoard] = useState(null);
+  const load = () => punchMe().then(setMe).catch((e) => notify(e.message));
+  const loadBoard = () => punchDay(day).then(setBoard).catch(() => setBoard(null));
+  useEffect(() => { load(); }, []);
+  useEffect(() => { if (isBoss) loadBoard(); }, [day, me]);
+
+  const register = async () => {
+    setBusy(true);
+    try {
+      const o = await punchRegisterOptions();
+      const cred = await navigator.credentials.create({ publicKey: {
+        ...o, challenge: toBuf(o.challenge), user: { ...o.user, id: toBuf(o.user.id) },
+        excludeCredentials: (o.excludeCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) })),
+      } });
+      await punchRegister({ attestationObject: fromBuf(cred.response.attestationObject), clientDataJSON: fromBuf(cred.response.clientDataJSON), label: /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android phone" : "Computer" });
+      notify("Is device ka fingerprint register ho gaya"); await load();
+    } catch (e) { notify(e.name === "NotAllowedError" ? "Fingerprint scan cancel ya fail ho gaya" : e.message); } finally { setBusy(false); }
+  };
+  const punch = async (manual) => {
+    setBusy(true);
+    try {
+      let body;
+      if (manual) body = { manual: true };
+      else {
+        const o = await punchOptions();
+        const a = await navigator.credentials.get({ publicKey: { ...o, challenge: toBuf(o.challenge), allowCredentials: o.allowCredentials.map((c) => ({ ...c, id: toBuf(c.id) })) } });
+        body = { assertion: { id: a.id, authenticatorData: fromBuf(a.response.authenticatorData), clientDataJSON: fromBuf(a.response.clientDataJSON), signature: fromBuf(a.response.signature) } };
+      }
+      const r = await punchSubmit(body);
+      notify(`${r.kind === "in" ? "Aamad" : "Rukhsat"} lag gayi: ${clockOf(r.at)}`); await load();
+    } catch (e) {
+      if (e.status === 409) notify("Pehle is phone ka fingerprint register karein");
+      else notify(e.name === "NotAllowedError" ? "Fingerprint scan cancel ya fail ho gaya" : e.message);
+    } finally { setBusy(false); }
+  };
+
+  const box = { background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16 };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={box}>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>Meri hazri — {me ? me.day : ""}</div>
+        {!me ? <EmptyRow text="Load ho raha hai..." /> : (<>
+          {!fpSupported() && <div style={{ fontSize: 12.5, color: COLORS.negative, marginBottom: 8 }}>Is browser mein fingerprint nahi chalta. Phone ka Chrome ya Safari use karein.</div>}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+            {me.fingerprints.length === 0
+              ? <button className="mn-btn" disabled={busy || !fpSupported()} onClick={register}>Is phone ka fingerprint register karein</button>
+              : <button className="mn-btn" style={{ fontSize: 15, padding: "12px 20px" }} disabled={busy || !fpSupported()} onClick={() => punch(false)}>{me.next === "in" ? "Aamad lagayein (fingerprint)" : "Rukhsat lagayein (fingerprint)"}</button>}
+            {me.fingerprints.length > 0 && <button className="mn-btn-ghost" disabled={busy} onClick={register}>Dusra phone jorein</button>}
+            {!me.requireFingerprint && <button className="mn-btn-ghost" disabled={busy} onClick={() => punch(true)}>Bina fingerprint ke lagayein</button>}
+          </div>
+          {me.fingerprints.length > 0 && <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>Registered: {me.fingerprints.map((f) => f.label).join(", ")}</div>}
+          {me.punches.length === 0 ? <div style={{ fontSize: 13, color: COLORS.textFaint, marginTop: 8 }}>Aaj abhi hazri nahi lagi.</div> : (
+            <div className="mn-tablewrap" style={{ marginTop: 8 }}><table className="mn-table"><thead><tr><th>Kya</th><th>Waqt</th><th>Tareeqa</th></tr></thead>
+              <tbody>{me.punches.map((p, i) => <tr key={i}><td>{p.kind === "in" ? "Aamad" : "Rukhsat"}</td><td>{clockOf(p.at)}</td><td>{p.method === "fingerprint" ? "Fingerprint" : "Bina fingerprint"}</td></tr>)}</tbody></table></div>
+          )}
+        </>)}
+      </div>
+
+      {isBoss && (
+        <div style={box}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>Team ki hazri</div>
+            <input type="date" className="mn-input" style={{ width: 160 }} value={day} max={todayISO()} onChange={(e) => e.target.value && setDay(e.target.value)} />
+          </div>
+          {!board ? <EmptyRow text="Load ho raha hai..." /> : board.people.length === 0 ? <EmptyRow text="Koi team member nahi." /> : (
+            <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Naam</th><th>Role</th><th>Pehli aamad</th><th>Aakhri rukhsat</th><th>Kul waqt</th><th>Tareeqa</th></tr></thead>
+              <tbody>{board.people.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.name}</td><td>{p.role}</td>
+                  <td>{p.firstIn ? clockOf(p.firstIn) : <span style={{ color: COLORS.negative }}>Nahi aaya</span>}</td>
+                  <td>{p.stillIn ? <span style={{ color: COLORS.positive }}>Abhi maujood</span> : clockOf(p.lastOut)}</td>
+                  <td>{p.minutes ? hm(p.minutes) : "—"}</td>
+                  <td>{p.punches.length === 0 ? "—" : p.punches.every((x) => x.method === "fingerprint") ? "Fingerprint" : "Kuch bina fingerprint"}</td>
+                </tr>))}</tbody></table></div>
+          )}
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 8 }}>Ye waqt server ka hai, banda khud badal nahi sakta. Salary wali "Attendance" sheet ab bhi haath se bharti hai.</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Physical stock count
+function StockCount({ notify }) {
+  const [list, setList] = useState(null);
+  const [cur, setCur] = useState(null);
+  const [vals, setVals] = useState({});
+  const [q, setQ] = useState("");
+  const [onlyGaps, setOnlyGaps] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const loadList = () => listStockCounts().then(setList).catch((e) => notify(e.message));
+  useEffect(() => { loadList(); }, []);
+  const open = (id) => getStockCount(id).then((c) => { setCur(c); setVals(Object.fromEntries(c.lines.filter((l) => l.counted !== null).map((l) => [l.inventory_id, String(l.counted)]))); }).catch((e) => notify(e.message));
+  const start = async () => { setBusy(true); try { const c = await startStockCount(); await open(c.id); } catch (e) { notify(e.message); } finally { setBusy(false); } };
+  const save = async () => {
+    const lines = Object.entries(vals).map(([inventory_id, counted]) => ({ inventory_id, counted }));
+    await saveStockCountLines(cur.id, lines);
+  };
+  const finish = async (apply) => {
+    if (apply && !window.confirm("Inventory ki quantity ginti ke mutabiq badal di jaye? Har tabdeeli History mein likhi jayegi.")) return;
+    setBusy(true);
+    try { await save(); const r = await finishStockCount(cur.id, apply); notify(apply ? `${r.changed} items ka stock theek kar diya` : "Count mukammal"); setCur(null); loadList(); }
+    catch (e) { notify(e.message); } finally { setBusy(false); }
+  };
+
+  if (cur) {
+    const rows = cur.lines.map((l) => { const v = vals[l.inventory_id]; const counted = v === undefined || v === "" ? null : Number(v); return { ...l, c: counted, diff: counted === null ? null : counted - l.expected }; });
+    const done = cur.status === "done";
+    const filtered = rows.filter((r) => (!q || `${r.name} ${r.sku || ""}`.toLowerCase().includes(q.toLowerCase())) && (!onlyGaps || (r.diff !== null && r.diff !== 0)));
+    const counted = rows.filter((r) => r.c !== null);
+    const lost = counted.filter((r) => r.diff < 0).reduce((s, r) => s + -r.diff * r.price, 0);
+    const extra = counted.filter((r) => r.diff > 0).reduce((s, r) => s + r.diff * r.price, 0);
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>Stock gin'na — {String(cur.day).slice(0, 10)} {done ? "(mukammal)" : ""}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button className="mn-btn-ghost" onClick={() => { setCur(null); loadList(); }}>Wapis</button>
+            {!done && <button className="mn-btn-ghost" disabled={busy} onClick={async () => { try { await save(); notify("Save ho gaya"); } catch (e) { notify(e.message); } }}>Save karein</button>}
+            {!done && <button className="mn-btn-ghost" disabled={busy} onClick={() => finish(false)}>Khatam (stock na badlein)</button>}
+            {!done && <button className="mn-btn" disabled={busy} onClick={() => finish(true)}>Khatam aur stock theek karein</button>}
+          </div>
+        </div>
+        <div style={{ fontSize: 12.5, color: COLORS.textDim }}>
+          Gine hue: <b>{counted.length}</b> / {rows.length} · Kami ki qeemat: <b style={{ color: COLORS.negative }}>{fmt(lost)}</b> · Zyada nikla: <b style={{ color: COLORS.positive }}>{fmt(extra)}</b>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <input className="mn-input" style={{ maxWidth: 260 }} placeholder="Naam ya SKU" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className={onlyGaps ? "mn-btn" : "mn-btn-ghost"} onClick={() => setOnlyGaps((v) => !v)}>Sirf farq wale</button>
+        </div>
+        <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Item</th><th>App ke mutabiq</th><th>Asal ginti</th><th>Farq</th></tr></thead>
+          <tbody>{filtered.map((r) => (
+            <tr key={r.inventory_id}>
+              <td>{r.name}{r.sku ? <span style={{ color: COLORS.textFaint, fontSize: 11 }}> · {r.sku}</span> : null}</td>
+              <td>{r.expected}</td>
+              <td><input className="mn-input" style={{ width: 80 }} type="number" min="0" disabled={done} value={vals[r.inventory_id] ?? ""} onChange={(e) => setVals({ ...vals, [r.inventory_id]: e.target.value })} /></td>
+              <td style={{ color: r.diff === null ? COLORS.textFaint : r.diff < 0 ? COLORS.negative : r.diff > 0 ? COLORS.positive : COLORS.textDim, fontWeight: 600 }}>{r.diff === null ? "—" : r.diff > 0 ? `+${r.diff}` : r.diff}</td>
+            </tr>))}</tbody></table></div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>Stock gin'na (shelf ki asli ginti)</div>
+        <button className="mn-btn" disabled={busy} onClick={start}>Nayi ginti shuru karein</button>
+      </div>
+      <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>Shuru karte hi app ka maujooda stock note ho jata hai. Aap shelf par jaa kar asli ginti likhein, app farq aur us ki qeemat dikhata hai. Chahein to ginti ke mutabiq stock theek bhi kar sakte hain. Ginti ke dauran bikri na karein, warna farq ghalat aayega.</div>
+      {!list ? <EmptyRow text="Load ho raha hai..." /> : list.length === 0 ? <EmptyRow text="Abhi koi ginti nahi hui." /> : (
+        <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Tareekh</th><th>Items</th><th>Gine gaye</th><th>Farq ki qeemat</th><th>Halat</th><th></th></tr></thead>
+          <tbody>{list.map((c) => (
+            <tr key={c.id}>
+              <td>{String(c.day).slice(0, 10)}</td><td>{c.items}</td><td>{c.counted_items}</td>
+              <td style={{ color: c.gap_value < 0 ? COLORS.negative : COLORS.text }}>{fmt(c.gap_value)}</td>
+              <td>{c.status === "done" ? (c.applied ? "Mukammal, stock theek kiya" : "Mukammal") : "Jari"}</td>
+              <td><button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => open(c.id)}>{c.status === "done" ? "Dekhein" : "Jari rakhein"}</button>
+                {c.status === "open" && <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px", color: COLORS.negative }} onClick={async () => { if (window.confirm("Ye ginti delete karein?")) { await deleteStockCount(c.id).catch((e) => notify(e.message)); loadList(); } }}>Delete</button>}</td>
             </tr>))}</tbody></table></div>
       )}
     </div>
