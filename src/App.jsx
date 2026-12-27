@@ -45,6 +45,8 @@ import {
   backupStatus, backupEmailStatus, sendBackupEmail, downloadBackup, restoreBackup,
   billItems, billMine, billCreate, getAttendance, setAttendance, setChangeReason,
   getClientErrors, clearClientErrors,
+  listBoard, boardUnread, createBoardPost, deleteBoardPost, ackBoardPost, doneBoardPost,
+  getAlerts, downloadReportPdf, sendReportNow, listCustomerMessages, runRemindersNow, boardPeople,
 } from "./api";
 import { barcodeSvg } from "./barcode";
 
@@ -79,7 +81,7 @@ const amountDueOf = (o) => Math.max(0, Number(o.sell || 0) - Number(o.amountPaid
 
 // Bump this whenever a build goes out. It is shown in the sidebar so a
 // device running yesterday's app can be spotted in one look.
-const APP_BUILD = "2026-12-26a";
+const APP_BUILD = "2026-12-27a";
 if (typeof window !== "undefined") window.__MUNSHI_BUILD__ = APP_BUILD;
 
 const NAV = [
@@ -91,6 +93,7 @@ const NAV = [
   { id: "employees", label: "Employees", icon: Users, ownerOnly: false },
   { id: "returns", label: "Returns", icon: Undo2, ownerOnly: false },
   { id: "daily", label: "Daily report", icon: FileText, ownerOnly: false },
+  { id: "board", label: "Team board", icon: Megaphone, ownerOnly: false },
   { id: "dayclose", label: "Day close", icon: CalendarDays, ownerOnly: true, managerOk: true },
   { id: "labels", label: "Barcode labels", icon: Tag, ownerOnly: false },
   { id: "insights", label: "Insights", icon: TrendingUp, ownerOnly: true, managerOk: true },
@@ -119,7 +122,7 @@ const NAV = [
 const COURIERS = ["TCS", "Leopards", "PostEx", "M&P (Muhammadi)", "Trax", "BlueEx", "Call Courier", "Daewoo Express", "Pakistan Post", "Rider (apna)", "Self delivery / Haath se", "Other"];
 
 const NAV_SECTIONS = [
-  { title: "Daily kaam", ids: ["pos", "inventory", "orders", "returns", "customers", "daily", "dayclose", "insights"] },
+  { title: "Daily kaam", ids: ["pos", "inventory", "orders", "returns", "customers", "daily", "board", "dayclose", "insights"] },
   { title: "Stock aana / jana", ids: ["purchases", "billsview", "consignments"] },
   { title: "Paisa", ids: ["profit", "reports", "finance", "expenses"] },
   { title: "Log & settings", ids: ["employees", "team", "settings", "history"] },
@@ -236,12 +239,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (user && user.role !== "biller") loadAll(user.role);
+    if (user && user.role !== "biller" && user.role !== "worker") loadAll(user.role);
   }, [user, loadAll]);
 
   // COD charge defaults — read by everyone so POS/Orders can pre-fill them.
   useEffect(() => {
-    if (!user || user.role === "biller") return;
+    if (!user || user.role === "biller" || user.role === "worker") return;
     getSettings().then(setSettings).catch(() => {});
   }, [user]);
 
@@ -272,7 +275,38 @@ export default function App() {
     queued.forEach(({ key, oldList, newList }) => reconcile(key, oldList, newList));
   });
 
+  // Staff may make bills and sell stock; adding, editing and deleting
+  // records is for the owner and manager. The server enforces the same rule.
+  const staffMayDo = (key, oldList, newList) => {
+    const oldIds = new Set(oldList.map((x) => x.id));
+    const newIds = new Set(newList.map((x) => x.id));
+    if (key === "orders") {
+      if (oldList.some((x) => !newIds.has(x.id))) return false;
+      return newList.every((x) => {
+        if (!oldIds.has(x.id)) return true;
+        const b = oldList.find((o) => o.id === x.id);
+        return Object.keys(diffForSync(b, x)).length === 0;
+      });
+    }
+    if (key === "inventory") {
+      if (newList.length !== oldList.length) return false;
+      return newList.every((x) => {
+        const b = oldList.find((o) => o.id === x.id);
+        if (!b) return false;
+        const patch = diffForSync(b, x);
+        const keys = Object.keys(patch);
+        return keys.length === 0 || (keys.length === 1 && keys[0] === "quantity" && Number(x.quantity) <= Number(b.quantity));
+      });
+    }
+    return false;
+  };
+
   const reconcile = (key, oldList, newList) => {
+    if (role === "staff" && !staffMayDo(key, oldList, newList)) {
+      notify("Sirf owner ya manager add / edit / delete kar sakta hai");
+      loadAll(role);
+      return;
+    }
     const oldIds = new Set(oldList.map((x) => x.id));
     const newIds = new Set(newList.map((x) => x.id));
 
@@ -415,6 +449,19 @@ export default function App() {
     );
   }
 
+  // Workers see only the daily report and the team board.
+  if (user.role === "worker") {
+    return (
+      <>
+        <WorkerPortal user={user} onLogout={logout} onChangePassword={() => setChangingPw(true)} notify={notify} />
+        {changingPw && <ChangePasswordForm onClose={() => setChangingPw(false)} notify={notify} />}
+        {toast && (
+          <div onClick={() => setToast(null)} style={{ position: "fixed", bottom: 80, left: 14, right: 14, background: COLORS.surface2, border: `1px solid ${COLORS.border}`, color: COLORS.text, padding: "10px 16px", borderRadius: 10, fontSize: 13, zIndex: 60 }}>{toast}</div>
+        )}
+      </>
+    );
+  }
+
   if (!ready) {
     return (
       <div style={{ background: COLORS.bg, minHeight: 500, display: "flex", alignItems: "center", justifyContent: "center", color: COLORS.textDim, fontFamily: "Inter, sans-serif" }}>
@@ -522,6 +569,7 @@ export default function App() {
           {tab === "orders" && <Orders orders={data.orders} inventory={data.inventory} accounts={data.accounts || []} update={(fn) => update("orders", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} user={user} settings={settings} reload={() => loadAll(role)} onExchange={(o) => { setPosPrefill({ customer: o.customer, phone: o.phone, city: o.city }); setTab("pos"); }} />}
           {tab === "returns" && <Returns orders={data.orders} notify={notify} role={role} settings={settings} reload={() => loadAll(role)} />}
           {tab === "daily" && <DailyReports user={user} role={role} notify={notify} />}
+          {tab === "board" && <TeamBoard user={user} role={role} notify={notify} />}
           {tab === "billsview" && (role === "owner" || role === "manager") && <BillsAnalysis notify={notify} />}
           {tab === "consignments" && <Consignments inventory={data.inventory} affiliates={data.affiliates || []} orders={data.orders} notify={notify} role={role} reload={() => loadAll(role)} />}
           {tab === "customers" && <Customers orders={data.orders} notify={notify} role={role} />}
@@ -542,7 +590,7 @@ export default function App() {
           {tab === "expenses" && (role === "owner" || role === "manager") && <Expenses expenses={data.expenses || []} accounts={data.accounts || []} update={(fn) => update("expenses", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} />}
           {tab === "affiliates" && (role === "owner" || role === "manager") && <Affiliates affiliates={data.affiliates} accounts={data.accounts || []} update={(fn) => update("affiliates", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} />}
           {tab === "team" && role === "owner" && <Team notify={notify} currentUserId={user.id} />}
-          {tab === "settings" && (role === "owner" || role === "manager") && <><CostSettings settings={settings} onSaved={setSettings} notify={notify} /><WaTemplatesEditor notify={notify} /></>}
+          {tab === "settings" && (role === "owner" || role === "manager") && <><CostSettings settings={settings} onSaved={setSettings} notify={notify} /><AutoMessages role={role} settings={settings} onSaved={setSettings} notify={notify} /><WaTemplatesEditor notify={notify} /></>}
           {tab === "history" && role === "owner" && <><AuditLogPanel notify={notify} /><ErrorsPanel notify={notify} /></>}
         </div>
         {isMobile && (
@@ -877,6 +925,7 @@ function Dashboard({ data, metrics, setTab, role, notify, settings = {}, setSett
       </div>
 
       {isOwner && <BackupReminder onGo={() => setTab("settings")} />}
+      {isManagerOrAbove && <AlertsCard role={role} notify={notify} setTab={setTab} />}
       {isManagerOrAbove && <DailySummaryCard role={role} notify={notify} />}
       <TargetBar orders={data.orders} settings={settings} role={role} notify={notify} onSaved={(n) => setSettings((s) => ({ ...s, monthly_target: n }))} />
 
@@ -1131,7 +1180,37 @@ function AddForm({ fields, onCancel, onSave, title, initialValues, footer, warn 
 // without anyone maintaining it.
 // Seed list for a brand-new shop with nothing in stock yet. Once items
 // exist, their own categories are merged in and this stops mattering.
-const DEFAULT_CATEGORIES = ["Unstitched", "Stitched", "Best Sellers", "New Arrivals", "Summer", "Winter", "Sale"];
+// Categories describe WHAT the item is. "Sale", "New Arrival", "Summer"
+// are tags, not categories, so they are not offered here (items that
+// already use them keep working).
+const DEFAULT_CATEGORIES = [
+  "Unstitched 1pc", "Unstitched 2pc", "Unstitched 3pc",
+  "Stitched 1pc (Kurti / Shirt)", "Stitched 2pc", "Stitched 3pc",
+  "Co-ord set", "Formal / Party wear", "Bridal",
+  "Dupatta / Shawl", "Trouser / Shalwar", "Abaya / Hijab",
+  "Kids", "Fabric (per meter)", "Accessories",
+];
+
+// Looks at an item's name and proposes a category. Returns null if unsure.
+function guessCategory(item) {
+  const text = `${item.name || ""} ${item.parentName || ""}`.toLowerCase();
+  const pc = text.match(/\b([123])\s*-?\s*(?:pc|pcs|piece|pieces)\b/);
+  const n = pc ? pc[1] : null;
+  const un = /un\s*-?\s*stitched|unstitch/.test(text);
+  const st = !un && /stitched|ready\s*to\s*wear|\brtw\b|ready\s*made|readymade/.test(text);
+  if (/bridal|barat|walima/.test(text)) return "Bridal";
+  if (/co-?\s?ord/.test(text)) return "Co-ord set";
+  if (/abaya|hijab|burqa|scarf/.test(text)) return "Abaya / Hijab";
+  if (/dupatta|shawl|stole|chadar/.test(text) && !n) return "Dupatta / Shawl";
+  if (/trouser|shalwar|salwar|palazzo|cigarette|capri|pant\b/.test(text) && !n) return "Trouser / Shalwar";
+  if (/\bkids?\b|\bbaby\b|\bgirls?\b|\bboys?\b/.test(text)) return "Kids";
+  if (/per\s*meter|\bmeter\b|\bfabric\b/.test(text) && !n) return "Fabric (per meter)";
+  if (un && n) return `Unstitched ${n}pc`;
+  if (st && n) return n === "1" ? "Stitched 1pc (Kurti / Shirt)" : `Stitched ${n}pc`;
+  if (/kurti|kurta|shirt|top\b/.test(text) && !un) return "Stitched 1pc (Kurti / Shirt)";
+  if (/formal|party|festive|wedding/.test(text)) return "Formal / Party wear";
+  return null;
+}
 
 function ComboField({ value, options, onChange, placeholder }) {
   const known = [...new Set((options || []).filter(Boolean).map((o) => String(o).trim()))]
@@ -1348,6 +1427,7 @@ function Inventory({ items, update, notify, role }) {
   // change history refers to it. Deleting would break both. "Khatam ho
   // gaya" brings them back into view so stock can be added again.
   const [showSoldOut, setShowSoldOut] = useState(false);
+  const [catHelper, setCatHelper] = useState(false);
   const isOwner = role === "owner";
   const soldOut = items.filter((i) => Number(i.quantity || 0) <= 0);
   const matches = (i) =>
@@ -1418,6 +1498,7 @@ function Inventory({ items, update, notify, role }) {
     { key: "alertEnabled", label: "Low stock alert", type: "checkbox", hint: "Is item par alert bhejein", default: false },
   ];
 
+  if (catHelper) return <CategoryHelper items={items} update={update} notify={notify} onClose={() => setCatHelper(false)} />;
   return (
     <Panel
       title="Inventory" addLabel="Add item" onAdd={() => setAdding(true)}
@@ -1425,6 +1506,7 @@ function Inventory({ items, update, notify, role }) {
       extra={(
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <SearchBox value={q} onChange={setQ} />
+          {(role === "owner" || role === "manager") && <button className="mn-btn-ghost" style={{ fontSize: 12, whiteSpace: "nowrap" }} onClick={() => setCatHelper(true)}>Categories theek karein</button>}
           <button
             className={showSoldOut ? "mn-btn" : "mn-btn-ghost"} style={{ fontSize: 12, whiteSpace: "nowrap" }}
             onClick={() => setShowSoldOut((v) => !v)}
@@ -2238,7 +2320,7 @@ function Team({ notify, currentUserId }) {
     { key: "name", label: "Full name", required: true },
     { key: "email", label: "Email", type: "email", required: true },
     { key: "password", label: "Temporary password", required: true },
-    { key: "role", label: "Access level (biller = sirf bill portal)", type: "select", options: ["staff", "manager", "owner", "biller"], default: "staff" },
+    { key: "role", label: "Access level (biller = sirf bill portal, worker = sirf daily report + board)", type: "select", options: ["staff", "manager", "owner", "biller", "worker"], default: "staff" },
     { key: "sellerType", label: "Sirf biller ke liye: Staff ya Affiliate?", type: "select", options: ["Staff", "Affiliate"], default: "Staff" },
   ];
 
@@ -2282,7 +2364,7 @@ function Team({ notify, currentUserId }) {
               <tr key={u.id}>
                 <td>{u.name}</td>
                 <td style={{ color: COLORS.textDim }}>{u.email}</td>
-                <td><Badge text={u.role === "owner" ? "Owner" : u.role === "manager" ? "Manager" : u.role === "biller" ? `Bill portal · ${u.seller_type || "Staff"}` : "Staff"} tone={u.role === "owner" ? "accent" : u.role === "manager" ? "info" : u.role === "biller" ? "positive" : undefined} /></td>
+                <td><Badge text={u.role === "owner" ? "Owner" : u.role === "manager" ? "Manager" : u.role === "biller" ? `Bill portal · ${u.seller_type || "Staff"}` : u.role === "worker" ? "Worker (sirf report)" : "Staff"} tone={u.role === "owner" ? "accent" : u.role === "manager" ? "info" : u.role === "biller" ? "positive" : undefined} /></td>
                 <td style={{ color: COLORS.textFaint, fontSize: 12 }}>{String(u.created_at).slice(0, 10)}</td>
                 <td>{u.id !== currentUserId && <DeleteBtn onClick={() => remove(u)} />}</td>
               </tr>
@@ -3049,6 +3131,7 @@ function BillPortal({ user, onLogout, onChangePassword }) {
         <button style={seg(view === "new")} onClick={() => { setView("new"); setReceipt(null); }}>Naya bill</button>
         <button style={seg(view === "mine")} onClick={() => setView("mine")}>Mere bills</button>
         <button style={seg(view === "report")} onClick={() => setView("report")}>Meri report</button>
+        <button style={seg(view === "board")} onClick={() => setView("board")}>Board</button>
       </div>
 
       {msg && (
@@ -3058,7 +3141,9 @@ function BillPortal({ user, onLogout, onChangePassword }) {
       )}
 
       <div style={{ flex: 1, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "12px 14px 16px" }}>
-        {view === "report" ? (
+        {view === "board" ? (
+          <TeamBoard user={user} role="biller" notify={setMsg} />
+        ) : view === "report" ? (
           <DailyReports user={user} role="biller" notify={setMsg} />
         ) : view === "mine" ? (
           mine === null ? <div style={{ color: COLORS.textFaint, padding: 20 }}>Loading...</div> :
@@ -7462,6 +7547,261 @@ function BackupPanel({ notify }) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+
+// ---------------------------------------------------------------- Team board
+const KIND_LABEL = { meeting: "Meeting", task: "Task", news: "News" };
+const AUD_LABEL = { all: "Sab", worker: "Workers", staff: "Staff", manager: "Managers" };
+
+function TeamBoard({ user, role, notify }) {
+  const isBoss = role === "owner" || role === "manager";
+  const [posts, setPosts] = useState(null);
+  const [people, setPeople] = useState([]);
+  const [adding, setAdding] = useState(false);
+  const blank = { kind: "news", title: "", body: "", important: false, event_at: "", due_date: "", audience: "all", assignee_id: "" };
+  const [f, setF] = useState(blank);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => listBoard().then(setPosts).catch((e) => notify(e.message));
+  useEffect(() => { load(); if (isBoss) boardPeople().then(setPeople).catch(() => {}); }, []);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await createBoardPost({ ...f, assignee_id: f.assignee_id || null, event_at: f.event_at || null, due_date: f.due_date || null });
+      setF(blank); setAdding(false); notify("Post ho gayi"); await load();
+    } catch (e) { notify(e.message); } finally { setBusy(false); }
+  };
+  const act = async (fn, msg) => { try { await fn(); if (msg) notify(msg); await load(); } catch (e) { notify(e.message); } };
+  const when = (p) => p.event_at ? new Date(p.event_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
+
+  const box = { background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 14 };
+  const area = { width: "100%", background: COLORS.surface2, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 10, fontFamily: "inherit", fontSize: 13.5, boxSizing: "border-box" };
+  const lbl = { fontSize: 12, color: COLORS.textFaint, display: "block", margin: "8px 0 4px" };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>Team board — meeting, zaroori kaam aur khabrein</div>
+        {isBoss && <button className="mn-btn" onClick={() => setAdding((v) => !v)}>{adding ? "Band karein" : "Nayi post"}</button>}
+      </div>
+
+      {adding && (
+        <div style={box}>
+          <label style={lbl}>Kya hai?</label>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {Object.entries(KIND_LABEL).map(([k, v]) => <button key={k} className={f.kind === k ? "mn-btn" : "mn-btn-ghost"} style={{ fontSize: 12, padding: "5px 12px" }} onClick={() => setF({ ...f, kind: k })}>{v}</button>)}
+          </div>
+          <label style={lbl}>Title</label>
+          <input className="mn-input" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder={f.kind === "meeting" ? "Jaise: Haftawar meeting" : f.kind === "task" ? "Jaise: Naya maal gin kar add karna" : "Jaise: Kal dukaan band rahegi"} />
+          <label style={lbl}>Tafseel (optional)</label>
+          <textarea rows={3} style={area} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
+          {f.kind === "meeting" && (<><label style={lbl}>Meeting ka din aur waqt</label><input type="datetime-local" className="mn-input" value={f.event_at} onChange={(e) => setF({ ...f, event_at: e.target.value })} /></>)}
+          {f.kind === "task" && (<>
+            <label style={lbl}>Aakhri tareekh (optional)</label>
+            <input type="date" className="mn-input" value={f.due_date} onChange={(e) => setF({ ...f, due_date: e.target.value })} />
+            <label style={lbl}>Kis ko dena hai (khali = sab ko)</label>
+            <select className="mn-input" value={f.assignee_id} onChange={(e) => setF({ ...f, assignee_id: e.target.value })}>
+              <option value="">Sab</option>
+              {people.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.role})</option>)}
+            </select>
+          </>)}
+          <label style={lbl}>Kis ko dikhani hai</label>
+          <select className="mn-input" value={f.audience} onChange={(e) => setF({ ...f, audience: e.target.value })}>
+            {Object.entries(AUD_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginTop: 10 }}>
+            <input type="checkbox" checked={f.important} onChange={(e) => setF({ ...f, important: e.target.checked })} /> Zaroori hai (laal nishan)
+          </label>
+          <button className="mn-btn" style={{ marginTop: 12 }} disabled={busy} onClick={save}>{busy ? "..." : "Post karein"}</button>
+        </div>
+      )}
+
+      {!posts ? <EmptyRow text="Load ho raha hai..." /> : posts.length === 0 ? <EmptyRow text="Abhi koi post nahi." /> : posts.map((p) => (
+        <div key={p.id} style={{ ...box, borderColor: p.important && p.status === "open" ? COLORS.negative : COLORS.border, opacity: p.status === "done" ? 0.6 : 1 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <Badge text={KIND_LABEL[p.kind]} tone={p.kind === "meeting" ? "info" : p.kind === "task" ? "accent" : "positive"} />
+              {p.important && <Badge text="Zaroori" tone="negative" />}
+              {p.status === "done" && <Badge text="Ho gaya" tone="positive" />}
+              <b style={{ fontSize: 14 }}>{p.title}</b>
+            </div>
+            <span style={{ fontSize: 11.5, color: COLORS.textFaint }}>{p.created_by_name} · {String(p.created_at).slice(0, 10)}</span>
+          </div>
+          {p.kind === "meeting" && p.event_at && <div style={{ fontSize: 13, marginTop: 6 }}>Waqt: <b>{when(p)}</b></div>}
+          {p.kind === "task" && (p.due_date || p.assignee_name) && <div style={{ fontSize: 13, marginTop: 6 }}>{p.assignee_name ? <>Zimmedar: <b>{p.assignee_name}</b> </> : null}{p.due_date ? <>· Aakhri tareekh: <b>{p.due_date}</b></> : null}</div>}
+          {p.body && <div style={{ fontSize: 13.5, whiteSpace: "pre-wrap", marginTop: 6 }}>{p.body}</div>}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
+            {!p.acked ? <button className="mn-btn" style={{ fontSize: 12, padding: "5px 12px" }} onClick={() => act(() => ackBoardPost(p.id))}>Samajh gaya</button> : <span style={{ fontSize: 12, color: COLORS.positive }}>Aap ne dekh liya</span>}
+            {p.kind === "task" && (p.status === "open"
+              ? <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 12px" }} onClick={() => act(() => doneBoardPost(p.id, true), "Task ho gaya")}>Ho gaya</button>
+              : <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 12px" }} onClick={() => act(() => doneBoardPost(p.id, false))}>Dobara kholein</button>)}
+            {isBoss && <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 12px", color: COLORS.negative }} onClick={() => { if (window.confirm("Ye post delete karein?")) act(() => deleteBoardPost(p.id), "Delete ho gayi"); }}>Delete</button>}
+            {isBoss && <span style={{ fontSize: 11.5, color: COLORS.textFaint }}>Dekha: {p.acked_by && p.acked_by.length ? p.acked_by.join(", ") : "abhi kisi ne nahi"} · {AUD_LABEL[p.audience]}</span>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Workers: daily report + board, nothing else.
+function WorkerPortal({ user, onLogout, onChangePassword, notify }) {
+  const [view, setView] = useState("report");
+  const [unread, setUnread] = useState(0);
+  useEffect(() => { boardUnread().then((r) => setUnread(r.unread)).catch(() => {}); }, [view]);
+  const seg = (on) => ({ padding: "8px 14px", borderRadius: 999, border: `1px solid ${on ? COLORS.accent : COLORS.border}`, background: on ? COLORS.accent : "transparent", color: on ? COLORS.onAccent || "#000" : COLORS.text, fontSize: 13, cursor: "pointer", fontWeight: 600 });
+  return (
+    <div style={{ background: COLORS.bg, minHeight: "100dvh", color: COLORS.text, fontFamily: "'Inter', sans-serif", display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderBottom: `1px solid ${COLORS.border}`, paddingTop: "calc(12px + env(safe-area-inset-top))" }}>
+        <LogoMark size={30} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>Zaira's Collection</div>
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>{user.name} · Worker</div>
+        </div>
+        <ThemeToggle style={{ width: "auto", padding: "7px 10px" }} />
+        <button className="mn-btn-ghost" onClick={onChangePassword} style={{ padding: "7px 10px" }}>Password</button>
+        <button className="mn-btn-ghost" onClick={onLogout} style={{ padding: "7px 10px" }}><LogOut size={14} /></button>
+      </div>
+      <div style={{ display: "flex", gap: 8, padding: "10px 14px 0" }}>
+        <button style={seg(view === "report")} onClick={() => setView("report")}>Meri report</button>
+        <button style={seg(view === "board")} onClick={() => setView("board")}>Board{unread > 0 ? ` (${unread})` : ""}</button>
+      </div>
+      <div style={{ flex: 1, padding: "12px 14px 24px", overflowY: "auto" }}>
+        {view === "report" ? <DailyReports user={user} role="worker" notify={notify} /> : <TeamBoard user={user} role="worker" notify={notify} />}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Alerts
+const ALERT_TONE = { high: "negative", medium: "accent", info: "info" };
+function AlertsCard({ role, notify, setTab }) {
+  const [list, setList] = useState(null);
+  const [open, setOpen] = useState(null);
+  useEffect(() => { getAlerts().then(setList).catch(() => setList(null)); }, []);
+  if (!list) return null;
+  if (list.length === 0) return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "12px 18px", fontSize: 13, color: COLORS.positive }}>Sab theek hai: abhi koi alert nahi.</div>
+  );
+  return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "14px 18px" }}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Dhyan talab ({list.length})</div>
+      {list.map((a) => (
+        <div key={a.key} style={{ borderTop: `1px solid ${COLORS.borderSoft}`, padding: "8px 0" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <Badge text={a.count} tone={ALERT_TONE[a.level]} />
+              <div><div style={{ fontSize: 13.5, fontWeight: 600 }}>{a.title}</div><div style={{ fontSize: 12, color: COLORS.textFaint }}>{a.detail}</div></div>
+            </div>
+            <div style={{ display: "flex", gap: 6 }}>
+              {a.items && a.items.length > 0 && <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => setOpen(open === a.key ? null : a.key)}>{open === a.key ? "Chhupayein" : "Dekhein"}</button>}
+              {a.tab && <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => setTab(a.tab)}>Kholein</button>}
+            </div>
+          </div>
+          {open === a.key && <ul style={{ margin: "8px 0 0 18px", padding: 0, fontSize: 12.5, color: COLORS.textDim }}>{a.items.slice(0, 15).map((x, i) => <li key={i}>{typeof x === "string" ? x : x.label || JSON.stringify(x)}</li>)}</ul>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Settings: automatic messages and reports
+function AutoMessages({ role, settings, onSaved, notify }) {
+  const owner = role === "owner";
+  const [form, setForm] = useState({});
+  const [msgs, setMsgs] = useState([]);
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    setForm({
+      auto_payment_reminders: String(settings.auto_payment_reminders) === "1",
+      auto_bill_whatsapp: String(settings.auto_bill_whatsapp) === "1",
+      reminder_after_days: settings.reminder_after_days || 15,
+      dead_stock_days: settings.dead_stock_days || 60,
+      late_payment_days: settings.late_payment_days || 7,
+    });
+  }, [settings]);
+  useEffect(() => { listCustomerMessages().then(setMsgs).catch(() => {}); }, []);
+  const run = async (name, fn, ok) => { setBusy(name); try { const r = await fn(); notify(typeof ok === "function" ? ok(r) : ok); } catch (e) { notify(e.message); } finally { setBusy(""); } };
+  const save = () => run("save", async () => {
+    const res = await saveSettings({
+      auto_payment_reminders: form.auto_payment_reminders ? "1" : "0",
+      auto_bill_whatsapp: form.auto_bill_whatsapp ? "1" : "0",
+      reminder_after_days: Number(form.reminder_after_days) || 15,
+      dead_stock_days: Number(form.dead_stock_days) || 60,
+      late_payment_days: Number(form.late_payment_days) || 7,
+    });
+    onSaved(res);
+  }, "Settings save ho gayi");
+  const box = { background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16, marginTop: 16 };
+  const row = { display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, margin: "8px 0" };
+  const num = { width: 80 };
+  return (
+    <div style={box}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Automatic messages aur reports</div>
+      <div style={{ fontSize: 12, color: COLORS.textFaint, marginBottom: 8 }}>Ye dono abhi band hain. Pehle Meta mein templates approve karwa lein (neeche note dekhein), phir on karein.</div>
+      <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.auto_bill_whatsapp} onChange={(e) => setForm({ ...form, auto_bill_whatsapp: e.target.checked })} /> Bill banne ke baad customer ko WhatsApp par khud bhejein</label>
+      <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.auto_payment_reminders} onChange={(e) => setForm({ ...form, auto_payment_reminders: e.target.checked })} /> Baqaya yaad dahani khud bhejein, bill ke</label>
+      <div style={row}><input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.reminder_after_days || ""} onChange={(e) => setForm({ ...form, reminder_after_days: e.target.value })} /> din baad (har itne din baad dobara, zyada se zyada 3 baar)</div>
+      <div style={row}>Purana stock: <input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.dead_stock_days || ""} onChange={(e) => setForm({ ...form, dead_stock_days: e.target.value })} /> din se na bika to alert</div>
+      <div style={row}>Late payment: <input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.late_payment_days || ""} onChange={(e) => setForm({ ...form, late_payment_days: e.target.value })} /> din se purana baqaya to alert</div>
+      {owner && <button className="mn-btn" disabled={busy === "save"} onClick={save}>Save karein</button>}
+
+      <div style={{ fontWeight: 700, fontSize: 14, margin: "18px 0 6px" }}>Weekly / Monthly PDF report</div>
+      <div style={{ fontSize: 12, color: COLORS.textFaint, marginBottom: 8 }}>Har Peer ko pichle hafte ki aur har mahine ki 1 tareekh ko pichle mahine ki report khud email aur WhatsApp par aati hai.</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button className="mn-btn-ghost" disabled={!!busy} onClick={() => run("w", () => downloadReportPdf("weekly"), "Weekly report download ho gayi")}>Weekly PDF download</button>
+        <button className="mn-btn-ghost" disabled={!!busy} onClick={() => run("m", () => downloadReportPdf("monthly"), "Monthly report download ho gayi")}>Monthly PDF download</button>
+        {owner && <button className="mn-btn-ghost" disabled={!!busy} onClick={() => run("sw", () => sendReportNow("weekly"), (r) => `Weekly report: email ${r.email ? "gayi" : "nahi gayi"}, WhatsApp ${r.whatsapp ? "gayi" : "nahi gayi"}`)}>Weekly abhi bhejein</button>}
+        {owner && <button className="mn-btn-ghost" disabled={!!busy} onClick={() => run("sm", () => sendReportNow("monthly"), (r) => `Monthly report: email ${r.email ? "gayi" : "nahi gayi"}, WhatsApp ${r.whatsapp ? "gayi" : "nahi gayi"}`)}>Monthly abhi bhejein</button>}
+      </div>
+
+      {owner && <button className="mn-btn-ghost" style={{ marginTop: 14 }} disabled={!!busy} onClick={() => run("rem", runRemindersNow, (r) => r.skipped ? "Reminders band hain" : `Reminders: ${r.sent} gaye, ${r.failed} fail`)}>Baqaya reminders abhi bhejein</button>}
+
+      <div style={{ fontWeight: 700, fontSize: 14, margin: "18px 0 6px" }}>Customers ko gaye hue messages</div>
+      {msgs.length === 0 ? <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>Abhi koi nahi.</div> : (
+        <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Waqt</th><th>Bill</th><th>Phone</th><th>Kya</th><th>Nateeja</th></tr></thead>
+          <tbody>{msgs.map((m) => <tr key={m.id}><td>{String(m.created_at).slice(0, 16).replace("T", " ")}</td><td>{m.order_no}</td><td>{m.phone}</td><td>{m.kind === "receipt" ? "Bill" : "Yaad dahani"}</td><td style={{ color: m.ok ? COLORS.positive : COLORS.negative }}>{m.ok ? "Gaya" : m.detail}</td></tr>)}</tbody></table></div>
+      )}
+      <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 14, lineHeight: 1.6 }}>
+        Note: jis customer ne pichle 24 ghante mein aap ko likha nahi, use Meta ka approved template hi bheja ja sakta hai. Railway mein <b>WHATSAPP_BILL_TEMPLATE</b> aur <b>WHATSAPP_REMINDER_TEMPLATE</b> mein template ke naam daalein. Template na ho to sada text jata hai, jo aksar customer tak nahi pahunchta.
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Inventory categories helper
+function CategoryHelper({ items, update, notify, onClose }) {
+  const proposals = useMemo(() => items.map((i) => ({ item: i, to: guessCategory(i) })).filter((p) => p.to && p.to !== (p.item.category || "").trim()), [items]);
+  const [skip, setSkip] = useState({});
+  const chosen = proposals.filter((p) => !skip[p.item.id]);
+  const apply = () => {
+    const map = Object.fromEntries(chosen.map((p) => [p.item.id, p.to]));
+    update((list) => list.map((i) => (map[i.id] ? { ...i, category: map[i.id] } : i)));
+    notify(`${chosen.length} items ki category badal di`);
+    onClose();
+  };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>Categories theek karein</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="mn-btn-ghost" onClick={onClose}>Wapis</button>
+          <button className="mn-btn" disabled={chosen.length === 0} onClick={apply}>{chosen.length} badlein</button>
+        </div>
+      </div>
+      <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>Item ke naam (jaise "3pc unstitched") se andaza lagaya hai. Jo galat lage us ka tick hata dein. Kuch badalne se pehle yahan kuch save nahi hota.</div>
+      {proposals.length === 0 ? <EmptyRow text="Kuch badalne ko nahi mila. Sab categories theek lag rahi hain." /> : (
+        <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th></th><th>Item</th><th>Ab</th><th>Nayi</th></tr></thead>
+          <tbody>{proposals.map((p) => (
+            <tr key={p.item.id}>
+              <td><input type="checkbox" checked={!skip[p.item.id]} onChange={(e) => setSkip({ ...skip, [p.item.id]: !e.target.checked })} /></td>
+              <td>{p.item.name}</td><td style={{ color: COLORS.textFaint }}>{p.item.category || "—"}</td><td><b>{p.to}</b></td>
+            </tr>))}</tbody></table></div>
+      )}
     </div>
   );
 }

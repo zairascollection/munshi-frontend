@@ -459,3 +459,33 @@ export async function redeemPoints(phone, points) {
 export async function undoAuditEntry(id) {
   return request(`/audit-log/${encodeURIComponent(id)}/undo`, { method: "POST", body: {} });
 }
+
+// --- Team board (meeting / task / news) ---
+export async function listBoard() { return request("/board"); }
+export async function boardUnread() { return request("/board/unread"); }
+export async function createBoardPost(payload) { return request("/board", { method: "POST", body: payload }); }
+export async function updateBoardPost(id, payload) { return request(`/board/${id}`, { method: "PUT", body: payload }); }
+export async function deleteBoardPost(id) { return request(`/board/${id}`, { method: "DELETE" }); }
+export async function ackBoardPost(id) { return request(`/board/${id}/ack`, { method: "POST", body: {} }); }
+export async function doneBoardPost(id, done = true) { return request(`/board/${id}/done`, { method: "POST", body: { done } }); }
+
+// --- Alerts, PDF reports, automatic customer messages ---
+export async function getAlerts() { return request("/summary/alerts"); }
+export async function downloadReportPdf(type) {
+  const res = await fetch(`${BASE_URL}/summary/report.pdf?type=${type}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) {
+    let msg = `Report nahi bani (${res.status})`;
+    try { const j = await res.json(); if (j && j.error) msg = j.error; } catch { /* not json */ }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = `munshi-${type}-report.pdf`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+export async function sendReportNow(type) { return request("/summary/report/send", { method: "POST", body: { type } }); }
+export async function listCustomerMessages() { return request("/summary/customer-messages"); }
+export async function runRemindersNow() { return request("/summary/reminders/run", { method: "POST", body: {} }); }
+export async function boardPeople() { return request("/board/people"); }
