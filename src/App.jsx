@@ -45,6 +45,8 @@ import {
   backupStatus, backupEmailStatus, sendBackupEmail, downloadBackup, restoreBackup,
   billItems, billMine, billCreate, getAttendance, setAttendance, setChangeReason,
   getClientErrors, clearClientErrors,
+  twoFaStatus, twoFaSetup, twoFaEnable, twoFaDisable, pushKey, pushSubscribe, pushTest, mediaStatus, mediaMigrate,
+  getCommissions, getMyCommission, saveCommission, getSupplierLedger, getSupplierLedgerDetail, runWinbackNow,
   punchMe, punchRegisterOptions, punchRegister, punchRemoveFingerprints, punchOptions, punchSubmit, punchDay,
   boardNotifications, boardMessages, sendBoardMessage,
   listStockCounts, startStockCount, getStockCount, saveStockCountLines, finishStockCount, deleteStockCount,
@@ -84,7 +86,7 @@ const amountDueOf = (o) => Math.max(0, Number(o.sell || 0) - Number(o.amountPaid
 
 // Bump this whenever a build goes out. It is shown in the sidebar so a
 // device running yesterday's app can be spotted in one look.
-const APP_BUILD = "2026-12-27b";
+const APP_BUILD = "2026-12-28a";
 if (typeof window !== "undefined") window.__MUNSHI_BUILD__ = APP_BUILD;
 
 const NAV = [
@@ -98,6 +100,8 @@ const NAV = [
   { id: "daily", label: "Daily report", icon: FileText, ownerOnly: false },
   { id: "board", label: "Team board", icon: Megaphone, ownerOnly: false },
   { id: "punch", label: "Meri hazri", icon: UserCheck, ownerOnly: false },
+  { id: "commission", label: "Commission & target", icon: TrendingUp, ownerOnly: true, managerOk: true },
+  { id: "supplierledger", label: "Supplier hisaab", icon: Factory, ownerOnly: true, managerOk: true },
   { id: "stockcount", label: "Stock gin'na", icon: Boxes, ownerOnly: true, managerOk: true },
   { id: "dayclose", label: "Day close", icon: CalendarDays, ownerOnly: true, managerOk: true },
   { id: "labels", label: "Barcode labels", icon: Tag, ownerOnly: false },
@@ -128,8 +132,8 @@ const COURIERS = ["TCS", "Leopards", "PostEx", "M&P (Muhammadi)", "Trax", "BlueE
 
 const NAV_SECTIONS = [
   { title: "Daily kaam", ids: ["pos", "inventory", "orders", "returns", "customers", "daily", "board", "punch", "dayclose", "insights"] },
-  { title: "Stock aana / jana", ids: ["purchases", "billsview", "consignments", "stockcount"] },
-  { title: "Paisa", ids: ["profit", "reports", "finance", "expenses"] },
+  { title: "Stock aana / jana", ids: ["purchases", "supplierledger", "billsview", "consignments", "stockcount"] },
+  { title: "Paisa", ids: ["profit", "commission", "reports", "finance", "expenses"] },
   { title: "Log & settings", ids: ["employees", "team", "settings", "history"] },
   // Rarely-used screens are tucked away so the daily list stays short.
   { title: "Zyada", ids: ["labels", "suppliers", "supplierReturns", "monthly", "accounts", "adspend", "attendance", "affiliates"] },
@@ -576,6 +580,8 @@ export default function App() {
           {tab === "daily" && <DailyReports user={user} role={role} notify={notify} />}
           {tab === "board" && <TeamBoard user={user} role={role} notify={notify} />}
           {tab === "punch" && <PunchPage user={user} role={role} notify={notify} />}
+          {tab === "commission" && (role === "owner" || role === "manager") && <Commissions role={role} notify={notify} />}
+          {tab === "supplierledger" && (role === "owner" || role === "manager") && <SupplierLedger notify={notify} />}
           {tab === "stockcount" && (role === "owner" || role === "manager") && <StockCount notify={notify} />}
           {tab === "billsview" && (role === "owner" || role === "manager") && <BillsAnalysis notify={notify} />}
           {tab === "consignments" && <Consignments inventory={data.inventory} affiliates={data.affiliates || []} orders={data.orders} notify={notify} role={role} reload={() => loadAll(role)} />}
@@ -597,7 +603,7 @@ export default function App() {
           {tab === "expenses" && (role === "owner" || role === "manager") && <Expenses expenses={data.expenses || []} accounts={data.accounts || []} update={(fn) => update("expenses", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} />}
           {tab === "affiliates" && (role === "owner" || role === "manager") && <Affiliates affiliates={data.affiliates} accounts={data.accounts || []} update={(fn) => update("affiliates", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} />}
           {tab === "team" && role === "owner" && <Team notify={notify} currentUserId={user.id} />}
-          {tab === "settings" && (role === "owner" || role === "manager") && <><CostSettings settings={settings} onSaved={setSettings} notify={notify} /><AutoMessages role={role} settings={settings} onSaved={setSettings} notify={notify} /><WaTemplatesEditor notify={notify} /></>}
+          {tab === "settings" && (role === "owner" || role === "manager") && <><CostSettings settings={settings} onSaved={setSettings} notify={notify} /><AutoMessages role={role} settings={settings} onSaved={setSettings} notify={notify} /><SecurityPanel role={role} notify={notify} />{role === "owner" && <MediaPanel notify={notify} />}<WaTemplatesEditor notify={notify} /></>}
           {tab === "history" && role === "owner" && <><AuditLogPanel notify={notify} /><ErrorsPanel notify={notify} /></>}
         </div>
         {isMobile && (
@@ -3151,6 +3157,7 @@ function BillPortal({ user, onLogout, onChangePassword }) {
       )}
 
       <div style={{ flex: 1, overflowY: "auto", WebkitOverflowScrolling: "touch", padding: "12px 14px 16px" }}>
+        {view === "mine" && <MyTarget />}
         {view === "punch" ? (
           <PunchPage user={user} role="biller" notify={setMsg} />
         ) : view === "board" ? (
@@ -7738,6 +7745,9 @@ function AutoMessages({ role, settings, onSaved, notify }) {
       auto_payment_reminders: String(settings.auto_payment_reminders) === "1",
       auto_bill_whatsapp: String(settings.auto_bill_whatsapp) === "1",
       punch_require_fingerprint: String(settings.punch_require_fingerprint) === "1",
+      auto_woo_confirmation: String(settings.auto_woo_confirmation) === "1",
+      auto_winback: String(settings.auto_winback) === "1",
+      winback_days: settings.winback_days || 60,
       reminder_after_days: settings.reminder_after_days || 15,
       dead_stock_days: settings.dead_stock_days || 60,
       late_payment_days: settings.late_payment_days || 7,
@@ -7750,6 +7760,9 @@ function AutoMessages({ role, settings, onSaved, notify }) {
       auto_payment_reminders: form.auto_payment_reminders ? "1" : "0",
       auto_bill_whatsapp: form.auto_bill_whatsapp ? "1" : "0",
       punch_require_fingerprint: form.punch_require_fingerprint ? "1" : "0",
+      auto_woo_confirmation: form.auto_woo_confirmation ? "1" : "0",
+      auto_winback: form.auto_winback ? "1" : "0",
+      winback_days: Number(form.winback_days) || 60,
       reminder_after_days: Number(form.reminder_after_days) || 15,
       dead_stock_days: Number(form.dead_stock_days) || 60,
       late_payment_days: Number(form.late_payment_days) || 7,
@@ -7765,6 +7778,9 @@ function AutoMessages({ role, settings, onSaved, notify }) {
       <div style={{ fontSize: 12, color: COLORS.textFaint, marginBottom: 8 }}>Ye dono abhi band hain. Pehle Meta mein templates approve karwa lein (neeche note dekhein), phir on karein.</div>
       <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.auto_bill_whatsapp} onChange={(e) => setForm({ ...form, auto_bill_whatsapp: e.target.checked })} /> Bill banne ke baad customer ko WhatsApp par khud bhejein</label>
       <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.auto_payment_reminders} onChange={(e) => setForm({ ...form, auto_payment_reminders: e.target.checked })} /> Baqaya yaad dahani khud bhejein, bill ke</label>
+      <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.auto_woo_confirmation} onChange={(e) => setForm({ ...form, auto_woo_confirmation: e.target.checked })} /> Website ke naye order par customer ko confirmation (HAAN / NAHI) khud bhejein</label>
+      <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.auto_winback} onChange={(e) => setForm({ ...form, auto_winback: e.target.checked })} /> Purane customers ko "naya collection" ka message khud bhejein (roz zyada se zyada 15)</label>
+      <div style={row}>Customer ko <input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.winback_days || ""} onChange={(e) => setForm({ ...form, winback_days: e.target.value })} /> din se kharidari na ki ho to purana maana jaye</div>
       <label style={row}><input type="checkbox" disabled={!owner} checked={!!form.punch_require_fingerprint} onChange={(e) => setForm({ ...form, punch_require_fingerprint: e.target.checked })} /> Hazri sirf fingerprint se lagey (bina fingerprint wali hazri band)</label>
       <div style={row}><input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.reminder_after_days || ""} onChange={(e) => setForm({ ...form, reminder_after_days: e.target.value })} /> din baad (har itne din baad dobara, zyada se zyada 3 baar)</div>
       <div style={row}>Purana stock: <input className="mn-input" style={num} type="number" min="1" disabled={!owner} value={form.dead_stock_days || ""} onChange={(e) => setForm({ ...form, dead_stock_days: e.target.value })} /> din se na bika to alert</div>
@@ -7780,12 +7796,13 @@ function AutoMessages({ role, settings, onSaved, notify }) {
         {owner && <button className="mn-btn-ghost" disabled={!!busy} onClick={() => run("sm", () => sendReportNow("monthly"), (r) => `Monthly report: email ${r.email ? "gayi" : "nahi gayi"}, WhatsApp ${r.whatsapp ? "gayi" : "nahi gayi"}`)}>Monthly abhi bhejein</button>}
       </div>
 
+      {owner && <button className="mn-btn-ghost" style={{ marginTop: 14, marginRight: 8 }} disabled={!!busy} onClick={() => run("wb", runWinbackNow, (r) => `Win-back: ${r.sent} gaye, ${r.failed} fail`)}>Purane customers ko abhi bhejein</button>}
       {owner && <button className="mn-btn-ghost" style={{ marginTop: 14 }} disabled={!!busy} onClick={() => run("rem", runRemindersNow, (r) => r.skipped ? "Reminders band hain" : `Reminders: ${r.sent} gaye, ${r.failed} fail`)}>Baqaya reminders abhi bhejein</button>}
 
       <div style={{ fontWeight: 700, fontSize: 14, margin: "18px 0 6px" }}>Customers ko gaye hue messages</div>
       {msgs.length === 0 ? <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>Abhi koi nahi.</div> : (
         <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Waqt</th><th>Bill</th><th>Phone</th><th>Kya</th><th>Nateeja</th></tr></thead>
-          <tbody>{msgs.map((m) => <tr key={m.id}><td>{String(m.created_at).slice(0, 16).replace("T", " ")}</td><td>{m.order_no}</td><td>{m.phone}</td><td>{m.kind === "receipt" ? "Bill" : "Yaad dahani"}</td><td style={{ color: m.ok ? COLORS.positive : COLORS.negative }}>{m.ok ? "Gaya" : m.detail}</td></tr>)}</tbody></table></div>
+          <tbody>{msgs.map((m) => <tr key={m.id}><td>{String(m.created_at).slice(0, 16).replace("T", " ")}</td><td>{m.order_no}</td><td>{m.phone}</td><td>{m.kind === "receipt" ? "Bill" : m.kind === "winback" ? "Naya collection" : "Yaad dahani"}</td><td style={{ color: m.ok ? COLORS.positive : COLORS.negative }}>{m.ok ? "Gaya" : m.detail}</td></tr>)}</tbody></table></div>
       )}
       <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 14, lineHeight: 1.6 }}>
         Note: jis customer ne pichle 24 ghante mein aap ko likha nahi, use Meta ka approved template hi bheja ja sakta hai. Railway mein <b>WHATSAPP_BILL_TEMPLATE</b> aur <b>WHATSAPP_REMINDER_TEMPLATE</b> mein template ke naam daalein. Template na ho to sada text jata hai, jo aksar customer tak nahi pahunchta.
@@ -7845,8 +7862,25 @@ function NotificationBell({ onOpen }) {
     }).catch(() => {});
   }, []);
   useEffect(() => { poll(); const t = setInterval(poll, 60000); return () => clearInterval(t); }, [poll]);
-  const enable = () => { try { if (typeof Notification !== "undefined") Notification.requestPermission().then(poll); } catch { /* ignore */ } };
-  const canAsk = typeof Notification !== "undefined" && Notification.permission === "default";
+  const [pushOn, setPushOn] = useState(false);
+  useEffect(() => { try { navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((x) => setPushOn(!!x)).catch(() => {}); } catch { /* no service worker */ } }, []);
+  const enable = async () => {
+    try {
+      if (typeof Notification === "undefined") return;
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") return;
+      const reg = await navigator.serviceWorker.ready;
+      const { key } = await pushKey();
+      const pad = "=".repeat((4 - (key.length % 4)) % 4);
+      const raw = atob((key + pad).replace(/-/g, "+").replace(/_/g, "/"));
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+      await pushSubscribe(sub.endpoint);
+      setPushOn(true);
+      pushTest().catch(() => {});
+    } catch (e) { alert(/iP(hone|ad)/.test(navigator.userAgent) ? "iPhone par pehle Safari mein Share, phir Add to Home Screen karein, phir wahan se Munshi kholein." : `Pop-up chalu nahi hua: ${e.message}`); }
+    poll();
+  };
+  const canAsk = typeof Notification !== "undefined" && (Notification.permission === "default" || !pushOn);
   return (
     <div style={{ position: "relative" }}>
       <button className="mn-btn-ghost" style={{ padding: "6px 9px", position: "relative" }} onClick={() => setOpen((v) => !v)} aria-label="Notifications">
@@ -7861,7 +7895,7 @@ function NotificationBell({ onOpen }) {
               {x.detail && <div style={{ fontSize: 11.5, color: COLORS.textFaint }}>{x.detail}</div>}
             </div>
           ))}
-          {canAsk && <button className="mn-btn-ghost" style={{ width: "100%", fontSize: 12, marginTop: 4 }} onClick={enable}>Phone par pop-up chalu karein</button>}
+          {canAsk && <button className="mn-btn-ghost" style={{ width: "100%", fontSize: 12, marginTop: 4 }} onClick={enable}>App band hone par bhi pop-up chalu karein</button>}
         </div>
       )}
     </div>
@@ -8081,6 +8115,200 @@ function StockCount({ notify }) {
               <td><button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => open(c.id)}>{c.status === "done" ? "Dekhein" : "Jari rakhein"}</button>
                 {c.status === "open" && <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px", color: COLORS.negative }} onClick={async () => { if (window.confirm("Ye ginti delete karein?")) { await deleteStockCount(c.id).catch((e) => notify(e.message)); loadList(); } }}>Delete</button>}</td>
             </tr>))}</tbody></table></div>
+      )}
+    </div>
+  );
+}
+
+
+// ---------------------------------------------------------------- Two-factor + Cloudinary panels (Settings)
+function SecurityPanel({ role, notify }) {
+  const [st, setSt] = useState(null);
+  const [setup, setSetup] = useState(null);
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState(null);
+  const [pw, setPw] = useState("");
+  const load = () => twoFaStatus().then(setSt).catch(() => setSt(null));
+  useEffect(() => { load(); }, []);
+  if (!st) return null;
+  const box = { background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16, marginTop: 16 };
+  const go = async (fn, after) => { try { const r = await fn(); if (after) after(r); await load(); } catch (e) { notify(e.message); } };
+  return (
+    <div style={box}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Dohra lock (2FA) {st.enabled ? "— chalu hai" : "— band hai"}</div>
+      <div style={{ fontSize: 12, color: COLORS.textFaint, marginBottom: 8 }}>Password ke baad phone ki Authenticator app (Google ya Microsoft Authenticator) ka 6 hindson wala code bhi maanga jata hai. Owner ke liye sab se zaroori hai.</div>
+      {codes && (
+        <div style={{ background: COLORS.accentDim, border: `1px solid ${COLORS.accent}`, borderRadius: 8, padding: 10, marginBottom: 10 }}>
+          <b style={{ fontSize: 13 }}>Recovery codes. Abhi kisi safe jagah likh lein, ye dobara nahi dikhenge.</b>
+          <div style={{ fontFamily: "monospace", fontSize: 14, marginTop: 6, columns: 2 }}>{codes.map((c) => <div key={c}>{c}</div>)}</div>
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 6 }}>Phone kho jaye to inme se ek code login par code ki jagah likh sakte hain (har code ek baar chalta hai).</div>
+          <button className="mn-btn-ghost" style={{ marginTop: 8 }} onClick={() => setCodes(null)}>Likh liye</button>
+        </div>
+      )}
+      {!st.enabled && !setup && <button className="mn-btn" onClick={() => go(twoFaSetup, setSetup)}>2FA shuru karein</button>}
+      {!st.enabled && setup && (
+        <div>
+          <div style={{ fontSize: 13, marginBottom: 6 }}>1. Authenticator app kholein, "Add account" aur "Enter a setup key" chunein.<br />2. Account ka naam Munshi likhein, aur ye key daalein (time based):</div>
+          <div style={{ fontFamily: "monospace", fontSize: 15, background: COLORS.surface2, padding: 10, borderRadius: 8, wordBreak: "break-all", margin: "6px 0" }}>{setup.secret}</div>
+          <div style={{ fontSize: 13, margin: "8px 0 4px" }}>3. App jo 6 hindson ka code dikhaye wo yahan likhein:</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input className="mn-input" style={{ width: 130 }} inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" />
+            <button className="mn-btn" onClick={() => go(() => twoFaEnable(code), (r) => { setCodes(r.recoveryCodes); setSetup(null); setCode(""); notify("2FA chalu ho gaya"); })}>Chalu karein</button>
+          </div>
+        </div>
+      )}
+      {st.enabled && (
+        <div>
+          <div style={{ fontSize: 12.5, color: COLORS.textDim, marginBottom: 8 }}>Bache hue recovery codes: {st.recoveryLeft}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input className="mn-input" style={{ width: 160 }} type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+            <input className="mn-input" style={{ width: 120 }} inputMode="numeric" placeholder="App ka code" value={code} onChange={(e) => setCode(e.target.value)} />
+            <button className="mn-btn-ghost" onClick={() => go(() => twoFaDisable(pw, code), () => { setPw(""); setCode(""); notify("2FA band kar diya"); })}>2FA band karein</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MediaPanel({ notify }) {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => mediaStatus().then(setSt).catch(() => setSt(null));
+  useEffect(() => { load(); }, []);
+  if (!st) return null;
+  const inDb = Object.values(st.tables).reduce((s, t) => s + t.in_db, 0);
+  const onCloud = Object.values(st.tables).reduce((s, t) => s + t.on_cloud, 0);
+  const migrate = async () => {
+    setBusy(true);
+    try {
+      let left = inDb, guard = 0;
+      while (left > 0 && guard++ < 60) {
+        const r = await mediaMigrate();
+        left = Object.values(r.left).reduce((a, b) => a + b, 0);
+        if (r.moved === 0) { if (r.lastError) notify(`Ruk gaya: ${r.lastError}`); break; }
+      }
+      notify(left === 0 ? "Sab photos Cloudinary par chali gayi" : `${left} photos abhi baqi hain`);
+    } catch (e) { notify(e.message); } finally { setBusy(false); load(); }
+  };
+  const box = { background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16, marginTop: 16 };
+  return (
+    <div style={box}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Photos ki jagah (Cloudinary)</div>
+      {!st.configured ? (
+        <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>Abhi band hai. Cloudinary ka free account bana kar Railway Variables mein <b>CLOUDINARY_CLOUD_NAME</b>, <b>CLOUDINARY_API_KEY</b> aur <b>CLOUDINARY_API_SECRET</b> daalein. Phir nayi photos khud wahan jayengi.</div>
+      ) : (
+        <>
+          <div style={{ fontSize: 12.5, color: COLORS.textDim, marginBottom: 8 }}>Database mein: <b>{inDb}</b> photos · Cloudinary par: <b>{onCloud}</b></div>
+          {inDb > 0 && <button className="mn-btn" disabled={busy} onClick={migrate}>{busy ? "Photos ja rahi hain..." : "Purani photos Cloudinary par bhejein"}</button>}
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 8 }}>Har photo pehle upload hoti hai, tabhi database se hat'ti hai. Bill ki photos (purchase aur supplier return) abhi database mein hi rehti hain.</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Commission & target
+function Commissions({ role, notify }) {
+  const [month, setMonth] = useState(todayISO().slice(0, 7));
+  const [data, setData] = useState(null);
+  const [edit, setEdit] = useState({});
+  const load = () => getCommissions(month).then((d) => { setData(d); setEdit({}); }).catch((e) => notify(e.message));
+  useEffect(() => { setData(null); load(); }, [month]);
+  const owner = role === "owner";
+  const save = async (p) => {
+    const e = edit[p.id] || {};
+    try { await saveCommission(p.id, e.target ?? p.target, e.pct ?? p.pct); notify("Save ho gaya"); load(); } catch (err) { notify(err.message); }
+  };
+  const total = data ? data.people.reduce((s, p) => s + p.commission, 0) : 0;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>Commission aur target</div>
+        <input type="month" className="mn-input" style={{ width: 160 }} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+      </div>
+      <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>Sale usi ke naam lagti hai jis ne bechi (bill par "Sold by"). Wapis aaye hue orders sale mein nahi gine jate. Commission = sale ka % jo aap tay karein.</div>
+      {!data ? <EmptyRow text="Load ho raha hai..." /> : data.people.length === 0 ? <EmptyRow text="Koi team member nahi." /> : (
+        <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Naam</th><th>Sale</th><th>Bills</th><th>Target</th><th>Poora hua</th><th>Commission %</th><th>Commission</th>{owner && <th></th>}</tr></thead>
+          <tbody>{data.people.map((p) => (
+            <tr key={p.id}>
+              <td>{p.name} <span style={{ color: COLORS.textFaint, fontSize: 11 }}>{p.role}</span></td>
+              <td>{fmt(p.sales)}</td><td>{p.bills}</td>
+              <td>{owner ? <input className="mn-input" style={{ width: 100 }} type="number" min="0" value={edit[p.id]?.target ?? p.target} onChange={(e) => setEdit({ ...edit, [p.id]: { ...edit[p.id], target: e.target.value } })} /> : fmt(p.target)}</td>
+              <td style={{ color: p.achieved === null ? COLORS.textFaint : p.achieved >= 100 ? COLORS.positive : COLORS.text, fontWeight: 600 }}>{p.achieved === null ? "—" : `${p.achieved}%`}</td>
+              <td>{owner ? <input className="mn-input" style={{ width: 70 }} type="number" min="0" max="100" step="0.5" value={edit[p.id]?.pct ?? p.pct} onChange={(e) => setEdit({ ...edit, [p.id]: { ...edit[p.id], pct: e.target.value } })} /> : `${p.pct}%`}</td>
+              <td><b>{fmt(p.commission)}</b></td>
+              {owner && <td><button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} disabled={!edit[p.id]} onClick={() => save(p)}>Save</button></td>}
+            </tr>))}</tbody></table></div>
+      )}
+      {data && <div style={{ fontSize: 13 }}>Is mahine ki kul commission: <b>{fmt(total)}</b></div>}
+    </div>
+  );
+}
+
+function MyTarget() {
+  const [d, setD] = useState(null);
+  useEffect(() => { getMyCommission(todayISO().slice(0, 7)).then(setD).catch(() => {}); }, []);
+  if (!d || !d.me) return null;
+  const m = d.me;
+  return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
+      <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 6 }}>Is mahine meri sale</div>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13 }}>
+        <span>Sale: <b>{fmt(m.sales)}</b></span><span>Bills: <b>{m.bills}</b></span>
+        {m.target > 0 && <span>Target: <b>{fmt(m.target)}</b> ({m.achieved}%)</span>}
+        {m.pct > 0 && <span>Commission: <b>{fmt(m.commission)}</b></span>}
+      </div>
+      {m.target > 0 && <div style={{ height: 6, background: COLORS.surface2, borderRadius: 4, marginTop: 8 }}><div style={{ height: 6, width: `${Math.min(100, m.achieved)}%`, background: m.achieved >= 100 ? COLORS.positive : COLORS.accent, borderRadius: 4 }} /></div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Supplier ledger
+function SupplierLedger({ notify }) {
+  const [rows, setRows] = useState(null);
+  const [openId, setOpenId] = useState(null);
+  const [detail, setDetail] = useState(null);
+  useEffect(() => { getSupplierLedger().then(setRows).catch((e) => notify(e.message)); }, []);
+  const show = (id) => {
+    if (openId === id) { setOpenId(null); return; }
+    setOpenId(id); setDetail(null);
+    getSupplierLedgerDetail(id).then(setDetail).catch((e) => notify(e.message));
+  };
+  const owe = rows ? rows.reduce((s, r) => s + Math.max(0, r.net), 0) : 0;
+  const back = rows ? rows.reduce((s, r) => s + Math.max(0, -r.net), 0) : 0;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ fontWeight: 700, fontSize: 15 }}>Supplier ka hisaab</div>
+      <div style={{ fontSize: 12.5, color: COLORS.textFaint }}>Sirf "Received" purchases gine jate hain. Net = jo hum ne dena hai minus jo supplier se refund aana hai.</div>
+      {rows && <div style={{ fontSize: 13 }}>Kul humne dena: <b style={{ color: COLORS.negative }}>{fmt(owe)}</b> · Kul supplier ne dena: <b style={{ color: COLORS.positive }}>{fmt(back)}</b></div>}
+      {!rows ? <EmptyRow text="Load ho raha hai..." /> : rows.length === 0 ? <EmptyRow text="Koi supplier nahi." /> : (
+        <div className="mn-tablewrap"><table className="mn-table"><thead><tr><th>Supplier</th><th>Maal liya</th><th>Ada kiya</th><th>Baqaya (humne dena)</th><th>Wapis kiya</th><th>Refund aana</th><th>Net</th><th>Aakhri khareed</th><th></th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <Fragment key={r.id}>
+              <tr>
+                <td>{r.name}{r.city ? <span style={{ color: COLORS.textFaint, fontSize: 11 }}> · {r.city}</span> : null}</td>
+                <td>{fmt(r.bought)}</td><td>{fmt(r.paid)}</td>
+                <td style={{ color: r.unpaid > 0 ? COLORS.negative : COLORS.text }}>{fmt(r.unpaid)}</td>
+                <td>{fmt(r.returned)}</td><td style={{ color: r.refundDue > 0 ? COLORS.accent : COLORS.text }}>{fmt(r.refundDue)}</td>
+                <td><b style={{ color: r.net > 0 ? COLORS.negative : r.net < 0 ? COLORS.positive : COLORS.text }}>{fmt(r.net)}</b></td>
+                <td>{r.lastBuy || "—"}</td>
+                <td style={{ whiteSpace: "nowrap" }}>
+                  <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px" }} onClick={() => show(r.id)}>{openId === r.id ? "Band" : "Tafseel"}</button>
+                  {r.phone && r.refundDue > 0 && <a className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px", textDecoration: "none", marginLeft: 6 }} target="_blank" rel="noreferrer" href={`https://wa.me/${String(r.phone).replace(/[^\d]/g, "").replace(/^0/, "92")}?text=${encodeURIComponent(`Assalam o Alaikum ${r.name}, humari wapis kiye hue maal ka Rs ${Math.round(r.refundDue)} refund abhi baqi hai. Meherbani karke bhej dein. Shukriya.`)}`}>Refund yaad dilayein</a>}
+                </td>
+              </tr>
+              {openId === r.id && (
+                <tr><td colSpan={9} style={{ background: COLORS.surface2 }}>
+                  {!detail ? "Load ho raha hai..." : (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px,1fr))", gap: 12, fontSize: 12.5 }}>
+                      <div><b>Purchases</b>{detail.purchases.length === 0 ? <div style={{ color: COLORS.textFaint }}>Koi nahi</div> : detail.purchases.map((p) => <div key={p.id}>{p.date} · {p.ref} · {fmt(p.total)} (ada {fmt(p.amount_paid)}) · {p.status}</div>)}</div>
+                      <div><b>Wapis</b>{detail.returns.length === 0 ? <div style={{ color: COLORS.textFaint }}>Koi nahi</div> : detail.returns.map((p) => <div key={p.id}>{p.date} · {p.ref || "—"} · {fmt(p.total)} (refund mila {fmt(p.refund_amount)}) · {p.status}</div>)}</div>
+                    </div>
+                  )}
+                </td></tr>
+              )}
+            </Fragment>))}</tbody></table></div>
       )}
     </div>
   );

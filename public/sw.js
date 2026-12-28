@@ -3,7 +3,7 @@
 // Goal is repeat-load speed, not offline data. The app shell (HTML, JS, CSS,
 // icons) is served from cache so opening the app is near-instant; every API
 // call still goes to the network so the numbers on screen are never stale.
-const VERSION = "munshi-v1";
+const VERSION = "munshi-v2";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 
@@ -59,4 +59,24 @@ self.addEventListener("fetch", (event) => {
         .catch(() => caches.match("/index.html"))
     );
   }
+});
+
+
+// Push: the server sends no text, so show a generic reminder and open the app on tap.
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    self.registration.showNotification("Munshi", {
+      body: "Nayi notification aayi hai. Dekhne ke liye kholein.",
+      icon: "/icon-192.png", badge: "/icon-192.png", tag: "munshi-push", renotify: true,
+    })
+  );
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const c of list) { if ("focus" in c) return c.focus(); }
+      return self.clients.openWindow("/");
+    })
+  );
 });

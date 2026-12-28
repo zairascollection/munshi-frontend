@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { login, setToken } from "./api";
+import { login, login2fa, setToken } from "./api";
 import { COLORS } from "./theme";
 import ThemeToggle from "./ThemeToggle";
 
@@ -22,15 +22,18 @@ export default function Login({ onLoggedIn }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [challenge, setChallenge] = useState(null);
+  const [code, setCode] = useState("");
 
   const submit = async (e) => {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
-      const { token, user } = await login(email.trim(), password);
-      setToken(token);
-      onLoggedIn(user);
+      const r = challenge ? await login2fa(challenge, code) : await login(email.trim(), password);
+      if (r.need2fa) { setChallenge(r.challenge); setCode(""); return; }
+      setToken(r.token);
+      onLoggedIn(r.user);
     } catch (err) {
       setError(err.message || "Login failed");
     } finally {
@@ -47,6 +50,15 @@ export default function Login({ onLoggedIn }) {
         <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 19, marginBottom: 4, textAlign: "center" }}>Zaira's Collection</div>
         <div style={{ fontSize: 12.5, color: COLORS.textFaint, marginBottom: 22, textAlign: "center" }}>Sign in to Munshi</div>
 
+        {challenge ? (
+          <>
+            <div style={{ fontSize: 13, marginBottom: 10 }}>Authenticator app ka 6 hindson wala code likhein (ya recovery code).</div>
+            <input
+              inputMode="numeric" autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456"
+              style={{ width: "100%", background: COLORS.surface2, border: `1px solid ${COLORS.border}`, color: COLORS.text, padding: "10px", borderRadius: 6, fontSize: 18, letterSpacing: 3, marginBottom: 14, boxSizing: "border-box", textAlign: "center" }}
+            />
+          </>
+        ) : (<>
         <label style={{ fontSize: 11, color: COLORS.textFaint, display: "block", marginBottom: 4 }}>Email</label>
         <input
           type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)}
@@ -58,6 +70,7 @@ export default function Login({ onLoggedIn }) {
           type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
           style={{ width: "100%", background: COLORS.surface2, border: `1px solid ${COLORS.border}`, color: COLORS.text, padding: "9px 10px", borderRadius: 6, fontSize: 13, marginBottom: 14, boxSizing: "border-box" }}
         />
+        </>)}
 
         {error && <div style={{ color: COLORS.negative, fontSize: 12, marginBottom: 12 }}>{error}</div>}
 

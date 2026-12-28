@@ -507,3 +507,21 @@ export async function getStockCount(id) { return request(`/stock-counts/${id}`);
 export async function saveStockCountLines(id, lines) { return request(`/stock-counts/${id}/lines`, { method: "PUT", body: { lines } }); }
 export async function finishStockCount(id, apply) { return request(`/stock-counts/${id}/finish`, { method: "POST", body: { apply } }); }
 export async function deleteStockCount(id) { return request(`/stock-counts/${id}`, { method: "DELETE" }); }
+
+// --- 2FA, push, Cloudinary, commissions, supplier ledger, win-back ---
+export async function login2fa(challenge, code) { return request("/auth/login-2fa", { method: "POST", body: { challenge, code } }); }
+export async function twoFaStatus() { return request("/auth/2fa"); }
+export async function twoFaSetup() { return request("/auth/2fa/setup", { method: "POST", body: {} }); }
+export async function twoFaEnable(code) { return request("/auth/2fa/enable", { method: "POST", body: { code } }); }
+export async function twoFaDisable(password, code) { return request("/auth/2fa/disable", { method: "POST", body: { password, code } }); }
+export async function pushKey() { return request("/push/key"); }
+export async function pushSubscribe(endpoint) { return request("/push/subscribe", { method: "POST", body: { endpoint } }); }
+export async function pushTest() { return request("/push/test", { method: "POST", body: {} }); }
+export async function mediaStatus() { return request("/media/status"); }
+export async function mediaMigrate() { return request("/media/migrate", { method: "POST", body: {} }); }
+export async function getCommissions(month) { return request(`/commissions?month=${month}`); }
+export async function getMyCommission(month) { return request(`/commissions/me?month=${month}`); }
+export async function saveCommission(userId, monthly_target, commission_pct) { return request(`/commissions/${userId}`, { method: "PUT", body: { monthly_target, commission_pct } }); }
+export async function getSupplierLedger() { return request("/supplier-ledger"); }
+export async function getSupplierLedgerDetail(id) { return request(`/supplier-ledger/${id}`); }
+export async function runWinbackNow() { return request("/summary/winback/run", { method: "POST", body: {} }); }
