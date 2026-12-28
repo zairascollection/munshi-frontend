@@ -525,3 +525,18 @@ export async function saveCommission(userId, monthly_target, commission_pct) { r
 export async function getSupplierLedger() { return request("/supplier-ledger"); }
 export async function getSupplierLedgerDetail(id) { return request(`/supplier-ledger/${id}`); }
 export async function runWinbackNow() { return request("/summary/winback/run", { method: "POST", body: {} }); }
+export async function getPendingPayments() { return request("/summary/pending-payments"); }
+export async function sendPendingReminders(phones) { return request("/summary/pending-payments/send", { method: "POST", body: { phones } }); }
+export async function downloadStatementPdf(phone) {
+  const res = await fetch(`${BASE_URL}/summary/pending-payments/statement.pdf?phone=${encodeURIComponent(phone)}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) {
+    let msg = `Statement nahi bani (${res.status})`;
+    try { const j = await res.json(); if (j && j.error) msg = j.error; } catch { /* not json */ }
+    throw new Error(msg);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url; a.download = `baqaya-${phone}.pdf`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}

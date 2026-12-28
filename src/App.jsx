@@ -45,6 +45,7 @@ import {
   backupStatus, backupEmailStatus, sendBackupEmail, downloadBackup, restoreBackup,
   billItems, billMine, billCreate, getAttendance, setAttendance, setChangeReason,
   getClientErrors, clearClientErrors,
+  getPendingPayments, sendPendingReminders, downloadStatementPdf,
   twoFaStatus, twoFaSetup, twoFaEnable, twoFaDisable, pushKey, pushSubscribe, pushTest, mediaStatus, mediaMigrate,
   getCommissions, getMyCommission, saveCommission, getSupplierLedger, getSupplierLedgerDetail, runWinbackNow,
   punchMe, punchRegisterOptions, punchRegister, punchRemoveFingerprints, punchOptions, punchSubmit, punchDay,
@@ -86,7 +87,7 @@ const amountDueOf = (o) => Math.max(0, Number(o.sell || 0) - Number(o.amountPaid
 
 // Bump this whenever a build goes out. It is shown in the sidebar so a
 // device running yesterday's app can be spotted in one look.
-const APP_BUILD = "2026-12-28a";
+const APP_BUILD = "2026-12-28d";
 if (typeof window !== "undefined") window.__MUNSHI_BUILD__ = APP_BUILD;
 
 const NAV = [
@@ -585,7 +586,7 @@ export default function App() {
           {tab === "stockcount" && (role === "owner" || role === "manager") && <StockCount notify={notify} />}
           {tab === "billsview" && (role === "owner" || role === "manager") && <BillsAnalysis notify={notify} />}
           {tab === "consignments" && <Consignments inventory={data.inventory} affiliates={data.affiliates || []} orders={data.orders} notify={notify} role={role} reload={() => loadAll(role)} />}
-          {tab === "customers" && <Customers orders={data.orders} notify={notify} role={role} />}
+          {tab === "customers" && <>{(role === "owner" || role === "manager") && <PendingPayments notify={notify} />}<Customers orders={data.orders} notify={notify} role={role} /></>}
           {tab === "employees" && <Employees employees={data.employees} accounts={data.accounts || []} update={(fn) => update("employees", fn)} updateAccounts={(fn) => update("accounts", fn)} notify={notify} role={role} />}
           {tab === "dayclose" && (role === "owner" || role === "manager") && <DayClose data={data} />}
           {tab === "labels" && <Labels items={data.inventory} update={(fn) => update("inventory", fn)} notify={notify} />}
@@ -8310,6 +8311,57 @@ function SupplierLedger({ notify }) {
               )}
             </Fragment>))}</tbody></table></div>
       )}
+    </div>
+  );
+}
+
+
+// ---------------------------------------------------------------- Customers who still owe money
+function PendingPayments({ notify }) {
+  const [rows, setRows] = useState(null);
+  const [pick, setPick] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(true);
+  const load = () => getPendingPayments().then((r) => { setRows(r); setPick(Object.fromEntries(r.filter((c) => !c.lastReminder || Date.now() - new Date(c.lastReminder).getTime() > 2 * 86400000).map((c) => [c.phone, true]))); }).catch(() => setRows([]));
+  useEffect(() => { load(); }, []);
+  if (!rows || rows.length === 0) return null;
+  const chosen = rows.filter((c) => pick[c.phone]);
+  const total = rows.reduce((s, c) => s + c.due, 0);
+  const send = async () => {
+    if (!window.confirm(`${chosen.length} customers ko baqaya ka WhatsApp message bheja jaye?`)) return;
+    setBusy(true);
+    try {
+      const r = await sendPendingReminders(chosen.map((c) => c.phone));
+      notify(`${r.sent} gaye, ${r.failed} fail, ${r.skipped} chhor diye (2 din mein ja chuke)${r.lastError ? `. Wajah: ${r.lastError}` : ""}`);
+      load();
+    } catch (e) { notify(e.message); } finally { setBusy(false); }
+  };
+  const manual = (c) => `https://wa.me/${String(c.phone).replace(/[^\d]/g, "").replace(/^0/, "92")}?text=${encodeURIComponent(c.text)}`;
+  return (
+    <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "14px 18px", marginBottom: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>Baqaya wale customers ({rows.length}) · kul {fmt(total)}</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "5px 10px" }} onClick={() => setOpen((v) => !v)}>{open ? "Chhupayein" : "Dekhein"}</button>
+          {open && <button className="mn-btn" style={{ fontSize: 12.5 }} disabled={busy || chosen.length === 0} onClick={send}>{busy ? "Ja rahe hain..." : `Chune hue ${chosen.length} ko WhatsApp bhejein`}</button>}
+        </div>
+      </div>
+      {open && (
+        <div className="mn-tablewrap" style={{ marginTop: 10 }}><table className="mn-table"><thead><tr><th></th><th>Customer</th><th>Bills</th><th>Baqaya</th><th>Kitne din purana</th><th>Aakhri yaad dahani</th><th></th></tr></thead>
+          <tbody>{rows.map((c) => (
+            <tr key={c.phone}>
+              <td><input type="checkbox" checked={!!pick[c.phone]} onChange={(e) => setPick({ ...pick, [c.phone]: e.target.checked })} /></td>
+              <td>{c.customer}<div style={{ fontSize: 11, color: COLORS.textFaint }}>{c.phone}</div></td>
+              <td>{c.bills}</td><td><b style={{ color: COLORS.negative }}>{fmt(c.due)}</b></td>
+              <td style={{ color: c.days >= 15 ? COLORS.negative : COLORS.text }}>{c.days} din</td>
+              <td style={{ fontSize: 12, color: COLORS.textFaint }}>{c.lastReminder ? String(c.lastReminder).slice(0, 10) : "kabhi nahi"}</td>
+              <td style={{ whiteSpace: "nowrap" }}>
+                <a className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px", textDecoration: "none" }} target="_blank" rel="noreferrer" href={manual(c)}>WhatsApp khol kar</a>
+                <button className="mn-btn-ghost" style={{ fontSize: 12, padding: "4px 10px", marginLeft: 6 }} onClick={() => downloadStatementPdf(c.phone).catch((e) => notify(e.message))}>PDF</button>
+              </td>
+            </tr>))}</tbody></table></div>
+      )}
+      <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 8 }}>Message mein har bill ke items, qeemat, ada shuda aur baqaya likha hota hai, saath mein PDF hisaab bhi. Ek customer ke sab bills ka ek hi message jata hai. Jise pichle 2 din mein message gaya ho use dobara nahi jata. "WhatsApp khol kar" mein poori tafseel likhi hui khulti hai; PDF alag se "PDF" button se utar kar attach kar lein.</div>
     </div>
   );
 }
